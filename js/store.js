@@ -1,0 +1,161 @@
+// Capa de datos: Supabase (compartido) o localStorage (modo local / demo).
+import { CONFIG } from './config.js';
+import { normHora } from './logic.js';
+
+const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
+
+export class PinError extends Error {
+  constructor(msg = 'PIN incorrecto', code = 'PIN') { super(msg); this.code = code; }
+}
+
+const uid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+const normSorteo = (s) => ({ ...s, hora: normHora(s.hora), nombre: s.nombre || '' });
+
+export const SORTEOS_INICIALES = [
+  { pais: 'Nicaragua', hora: '11:00', color: '#38bdf8' },
+  { pais: 'Nicaragua', hora: '15:00', color: '#38bdf8' },
+  { pais: 'Nicaragua', hora: '21:00', color: '#38bdf8' },
+  { pais: 'Costa Rica', hora: '12:55', color: '#f43f5e' },
+  { pais: 'Costa Rica', hora: '16:30', color: '#f43f5e' },
+  { pais: 'Costa Rica', hora: '19:30', color: '#f43f5e' },
+];
+
+// ---------------------------------------------------------------- Supabase
+class SupaStore {
+  constructor(sb) { this.sb = sb; this.modo = 'supabase'; }
+
+  _err(error) {
+    const m = error?.message || String(error);
+    if (m.includes('PIN_INCORRECTO')) return new PinError('PIN incorrecto', 'PIN');
+    if (m.includes('SIN_PIN')) return new PinError('Primero configura el PIN del grupo', 'SIN_PIN');
+    if (m.includes('PIN_INVALIDO')) return new Error('El PIN debe tener al menos 4 caracteres');
+    return new Error(m);
+  }
+  async _rpc(fn, args) {
+    const { data, error } = await this.sb.rpc(fn, args);
+    if (error) throw this._err(error);
+    return data;
+  }
+
+  async cargarTodo() {
+    const [s, j] = await Promise.all([
+      this.sb.from('sorteos').select('*').order('hora'),
+      this.sb.from('jaladeras').select('numero,lista'),
+    ]);
+    if (s.error) throw this._err(s.error);
+    if (j.error) throw this._err(j.error);
+    const resultados = [];
+    const paso = 1000;
+    for (let desde = 0; ; desde += paso) {
+      const { data, error } = await this.sb.from('resultados').select('*')
+        .order('fecha').order('id').range(desde, desde + paso - 1);
+      if (error) throw this._err(error);
+      resultados.push(...data);
+      if (data.length < paso) break;
+    }
+    const jal = {};
+    for (const r of j.data) jal[r.numero] = r.lista || [];
+    return { sorteos: s.data.map(normSorteo), resultados, jal };
+  }
+
+  tienePin() { return this._rpc('tiene_pin'); }
+  verificarPin(pin) { return this._rpc('verificar_pin', { p_pin: pin }); }
+  establecerPin(actual, nuevo) { return this._rpc('establecer_pin', { p_actual: actual || '', p_nuevo: nuevo }); }
+  guardarResultado(pin, { sorteo_id, fecha, numero, autor }) {
+    return this._rpc('guardar_resultado', { p_pin: pin, p_sorteo_id: sorteo_id, p_fecha: fecha, p_numero: numero, p_autor: autor || null });
+  }
+  borrarResultado(pin, id) { return this._rpc('borrar_resultado', { p_pin: pin, p_id: id }); }
+  guardarSorteo(pin, s) {
+    return this._rpc('guardar_sorteo', {
+      p_pin: pin, p_id: s.id || null, p_nombre: s.nombre || '', p_pais: s.pais,
+      p_hora: s.hora, p_color: s.color, p_activo: s.activo !== false,
+    });
+  }
+  borrarSorteo(pin, id) { return this._rpc('borrar_sorteo', { p_pin: pin, p_id: id }); }
+  importarJaladeras(pin, datos) { return this._rpc('importar_jaladeras', { p_pin: pin, p_datos: datos }); }
+  guardarJaladera(pin, numero, lista) { return this._rpc('guardar_jaladera', { p_pin: pin, p_numero: numero, p_lista: lista }); }
+
+  suscribir(cb) {
+    let t;
+    const aviso = () => { clearTimeout(t); t = setTimeout(cb, 250); };
+    const ch = this.sb.channel('cambios');
+    for (const table of ['resultados', 'sorteos', 'jaladeras']) {
+      ch.on('postgres_changes', { event: '*', schema: 'public', table }, aviso);
+    }
+    ch.subscribe();
+    return () => this.sb.removeChannel(ch);
+  }
+}
+
+// ---------------------------------------------------------------- Local
+const LS_KEY = 'pc_local_v1';
+class LocalStore {
+  constructor() {
+    this.modo = 'local';
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(LS_KEY)); } catch { /* sin storage */ }
+    this.d = d || {
+      pin: null,
+      sorteos: SORTEOS_INICIALES.map((s) => ({ id: uid(), nombre: '', activo: true, ...s })),
+      resultados: [],
+      jal: {},
+    };
+  }
+  _save() { try { localStorage.setItem(LS_KEY, JSON.stringify(this.d)); } catch { /* ignorar */ } }
+  _pin(pin) {
+    if (!this.d.pin) throw new PinError('Primero configura el PIN del grupo', 'SIN_PIN');
+    if (pin !== this.d.pin) throw new PinError();
+  }
+  async cargarTodo() {
+    return structuredClone({ sorteos: this.d.sorteos.map(normSorteo), resultados: this.d.resultados, jal: this.d.jal });
+  }
+  async tienePin() { return !!this.d.pin; }
+  async verificarPin(pin) { return !!this.d.pin && pin === this.d.pin; }
+  async establecerPin(actual, nuevo) {
+    if (!nuevo || nuevo.length < 4) throw new Error('El PIN debe tener al menos 4 caracteres');
+    if (this.d.pin) this._pin(actual);
+    this.d.pin = nuevo; this._save();
+  }
+  async guardarResultado(pin, r) {
+    this._pin(pin);
+    const i = this.d.resultados.findIndex((x) => x.sorteo_id === r.sorteo_id && x.fecha === r.fecha);
+    const row = { id: i >= 0 ? this.d.resultados[i].id : uid(), sorteo_id: r.sorteo_id, fecha: r.fecha,
+      numero: r.numero, autor: r.autor || null, created_at: new Date().toISOString() };
+    if (i >= 0) this.d.resultados[i] = row; else this.d.resultados.push(row);
+    this._save(); return row;
+  }
+  async borrarResultado(pin, id) { this._pin(pin); this.d.resultados = this.d.resultados.filter((r) => r.id !== id); this._save(); }
+  async guardarSorteo(pin, s) {
+    this._pin(pin);
+    const row = { id: s.id || uid(), nombre: s.nombre || '', pais: s.pais.trim(), hora: s.hora, color: s.color, activo: s.activo !== false };
+    const i = this.d.sorteos.findIndex((x) => x.id === row.id);
+    if (i >= 0) this.d.sorteos[i] = row; else this.d.sorteos.push(row);
+    this._save(); return row;
+  }
+  async borrarSorteo(pin, id) {
+    this._pin(pin);
+    this.d.sorteos = this.d.sorteos.filter((s) => s.id !== id);
+    this.d.resultados = this.d.resultados.filter((r) => r.sorteo_id !== id);
+    this._save();
+  }
+  async importarJaladeras(pin, datos) { this._pin(pin); this.d.jal = datos; this._save(); return Object.keys(datos).length; }
+  async guardarJaladera(pin, numero, lista) { this._pin(pin); this.d.jal[numero] = lista; this._save(); }
+  suscribir(cb) {
+    const h = (e) => { if (e.key === LS_KEY) { try { this.d = JSON.parse(e.newValue); } catch { /* */ } cb(); } };
+    addEventListener('storage', h);
+    return () => removeEventListener('storage', h);
+  }
+}
+
+export async function crearStore() {
+  const forzarLocal = new URLSearchParams(location.search).has('local');
+  if (!forzarLocal && CONFIG.supabaseUrl && CONFIG.supabaseKey) {
+    const { createClient } = await import(SUPABASE_ESM);
+    return new SupaStore(createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    }));
+  }
+  return new LocalStore();
+}

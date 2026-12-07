@@ -1,0 +1,1005 @@
+import { crearStore, PinError } from './store.js';
+import * as L from './logic.js';
+import { leerArchivoJaladeras } from './excel.js';
+
+// ================================================================ Utilidades
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const CANCEL = Symbol('cancel');
+
+const P = {
+  left: '<path d="m15 18-6-6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  alert: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  flame: '<path d="M12 22c4 0 7-3 7-7 0-3-2-5-3-7-1 2-2 3-3 3 0-3-1-6-4-9 0 4-4 7-4 12 0 4 3 8 7 8z"/>',
+  snow: '<path d="M12 2v20M4.9 4.9l14.2 14.2M2 12h20M4.9 19.1 19.1 4.9"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/>',
+  trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
+};
+const I = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name]}</svg>`;
+const ball = (n, size = 'md', extra = '', style = '') =>
+  `<span class="ball ball-${size} ${extra}"${style ? ` style="${style}"` : ''}><b>${esc(n)}</b></span>`;
+const ballVacia = (size = 'md') => `<span class="ball ball-${size} ball-empty"><b>?</b></span>`;
+
+const pref = {
+  get(k) { try { return localStorage.getItem('pc_' + k) ?? sessionStorage.getItem('pc_' + k); } catch { return null; } },
+  set(k, v, persistente = true) { try { (persistente ? localStorage : sessionStorage).setItem('pc_' + k, v); } catch { /* */ } },
+  del(k) { try { localStorage.removeItem('pc_' + k); sessionStorage.removeItem('pc_' + k); } catch { /* */ } },
+};
+
+// ================================================================ Estado
+const VISTAS = ['hoy', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
+const vistaHash = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'hoy'; };
+
+const state = {
+  view: vistaHash(),
+  fecha: L.hoyISO(),
+  selId: null,
+  editando: false,
+  hl: null,
+  sorteos: [], resultados: [], jal: {},
+  resIdx: new Map(), ev: new Map(),
+  histMes: L.hoyISO().slice(0, 7),
+  statsRango: 90,
+  jalBuscar: '',
+  cargando: true, error: null,
+  tienePin: null,
+};
+let store;
+const view = $('#view');
+
+// ================================================================ Datos
+async function recargar() {
+  try {
+    const d = await store.cargarTodo();
+    state.sorteos = d.sorteos;
+    state.resultados = d.resultados;
+    state.jal = d.jal;
+    state.resIdx = L.indexarResultados(d.resultados);
+    state.ev = L.evaluarTodo(d.sorteos, d.resultados, state.resIdx, d.jal);
+    state.error = null;
+  } catch (e) {
+    console.error(e);
+    state.error = e.message || 'No se pudo conectar';
+  }
+  state.cargando = false;
+  render();
+}
+const activos = () => state.sorteos.filter((s) => s.activo).sort((a, b) => a.hora.localeCompare(b.hora));
+const resDe = (fecha, id) => state.resIdx.get(L.claveRes(fecha, id)) || null;
+const sorteoPorId = (id) => state.sorteos.find((s) => s.id === id);
+const hayJaladeras = () => Object.keys(state.jal).length > 0;
+
+// ================================================================ Render principal
+function render() {
+  $$('[data-nav]').forEach((b) => b.classList.toggle('active', b.dataset.nav === state.view && b.tagName === 'BUTTON'));
+  const nombre = pref.get('nombre');
+  $('#userChip').innerHTML = `<span class="avatar">${nombre ? esc(nombre.trim()[0].toUpperCase()) : '?'}</span><span>${nombre ? esc(nombre) : 'Tu nombre'}</span>`;
+
+  const a = document.activeElement;
+  const keep = a && a.id && view.contains(a) && 'value' in a
+    ? { id: a.id, val: a.value, s: a.selectionStart } : null;
+
+  let html;
+  if (state.cargando) html = renderCargando();
+  else if (state.error) html = renderError();
+  else html = { hoy: renderHoy, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
+  view.innerHTML = html;
+
+  if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el) { el.value = keep.val; el.focus(); try { el.setSelectionRange(keep.s, keep.s); } catch { /* */ } }
+  }
+}
+
+function renderCargando() {
+  return `<div class="loading"><div class="balls">${ball('0', 'md', 'gold')}${ball('7', 'md')}${ball('3', 'md')}</div><p>Cargando sorteos…</p></div>`;
+}
+function renderError() {
+  return `<div class="empty" style="margin-top:40px">${I('alert')}<strong>No se pudo cargar la información</strong>
+    <p>${esc(state.error)}</p><button class="btn btn-primary" data-act="reintentar">Reintentar</button></div>`;
+}
+
+// ================================================================ Vista: HOY
+function estadoSorteo(s, fecha) {
+  const r = resDe(fecha, s.id);
+  if (r) return { tipo: 'hecho', r };
+  const min = L.minutosPara(fecha, s.hora);
+  return min > 0 ? { tipo: 'futuro', min } : { tipo: 'esperando', min };
+}
+
+function seleccionPorDefecto() {
+  const act = activos();
+  if (!act.length) return null;
+  const f = state.fecha;
+  const sinRes = act.filter((s) => !resDe(f, s.id));
+  if (f === L.hoyISO()) {
+    return sinRes.find((s) => L.minutosPara(f, s.hora) > -180) || sinRes[0] || act[act.length - 1];
+  }
+  return sinRes[0] || act[0];
+}
+
+function renderHoy() {
+  const act = activos();
+  if (!act.length) {
+    return `<div class="empty" style="margin-top:30px">${I('info')}<strong>No hay sorteos activos</strong>
+      <p>Agrega los sorteos que juegan en Ajustes.</p><button class="btn btn-primary" data-nav="ajustes">Ir a Ajustes</button></div>`;
+  }
+  if (!state.selId || !act.some((s) => s.id === state.selId)) state.selId = seleccionPorDefecto()?.id;
+  const sel = act.find((s) => s.id === state.selId);
+  const hoy = L.hoyISO();
+  const prox = state.fecha === hoy ? act.find((s) => !resDe(hoy, s.id) && L.minutosPara(hoy, s.hora) > 0) : null;
+
+  return `
+    ${renderDayBar()}
+    ${!hayJaladeras() ? `<div class="alert">${I('upload')}<div class="alert-text"><strong>Falta cargar la lista de jaladeras</strong>
+      <span class="muted">Importa tu Excel para ver los números probables.</span></div>
+      <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button></div>` : ''}
+    <section class="chains">${L.paisesActivos(state.sorteos).map((p) => renderCadena(p, prox?.id)).join('')}</section>
+    ${sel ? renderDetalle(sel) : ''}`;
+}
+
+function renderDayBar() {
+  const f = state.fecha, hoy = L.hoyISO();
+  return `<section class="daybar">
+    <button class="icon-btn" data-act="dia" data-d="-1" aria-label="Día anterior">${I('left')}</button>
+    <div class="day-center" data-act="calendario" role="button" tabindex="0" aria-label="Elegir fecha">
+      ${I('cal', 'cal')}
+      <span class="txt"><span class="day-rel">${L.relDia(f) || 'Fecha'}</span><span class="day-label">${L.fmtFecha(f, true)}</span></span>
+      <input type="date" id="fechaInput" value="${f}" max="${L.addDias(hoy, 1)}" tabindex="-1">
+    </div>
+    <button class="icon-btn" data-act="dia" data-d="1" aria-label="Día siguiente" ${f >= L.addDias(hoy, 1) ? 'disabled' : ''}>${I('right')}</button>
+    ${f !== hoy ? `<button class="btn" data-act="irHoy">Hoy</button>` : ''}
+  </section>`;
+}
+
+function renderCadena(pais, proxId) {
+  const f = state.fecha;
+  const cad = activos().filter((s) => s.pais === pais);
+  const hechos = cad.filter((s) => resDe(f, s.id)).length;
+  return `<div class="chain" style="--c:${cad[0].color}">
+    <div class="chain-head"><span class="chain-dot"></span><h3>${esc(pais)}</h3>
+      <span class="chain-meta">${hechos} de ${cad.length} registrados</span></div>
+    <div class="chain-track" style="--n:${cad.length}">${cad.map((s) => renderPill(s, s.id === proxId)).join('')}</div>
+  </div>`;
+}
+
+function renderPill(s, esProx) {
+  const f = state.fecha;
+  const st = estadoSorteo(s, f);
+  const ev = st.r ? state.ev.get(st.r.id) : null;
+  const cls = ['pill', st.tipo];
+  if (s.id === state.selId) cls.push('sel');
+  if (esProx) cls.push('prox');
+  if (ev?.acierto) cls.push('hit');
+  let txt;
+  if (st.tipo === 'hecho') txt = ev?.acierto ? `${I('check')} Acierto` : ev ? 'Sin acierto' : 'Registrado';
+  else if (st.tipo === 'futuro') txt = f === L.hoyISO() ? `${I('clock')} en ${L.fmtFalta(st.min)}` : 'Programado';
+  else txt = 'Por registrar';
+  return `<button class="${cls.join(' ')}" data-act="sel" data-id="${s.id}" aria-pressed="${s.id === state.selId}">
+    ${ev?.acierto ? `<span class="hit-mark">${I('check')}</span>` : ''}
+    <span class="pill-time">${L.fmtHora(s.hora)}</span>
+    ${st.r ? ball(st.r.numero, 'md') : ballVacia('md')}
+    ${s.nombre ? `<span class="pill-name">${esc(s.nombre)}</span>` : ''}
+    <span class="pill-state">${txt}</span>
+  </button>`;
+}
+
+function renderDetalle(s) {
+  const f = state.fecha;
+  const grupos = L.fuentesDe(s, f, state.sorteos, state.resIdx);
+  const p = L.pronostico(grupos, state.jal);
+  const r = resDe(f, s.id);
+  const st = estadoSorteo(s, f);
+  let estado;
+  if (st.tipo === 'hecho') estado = `${I('check')} Ya jugó`;
+  else if (st.tipo === 'futuro') estado = f === L.hoyISO() ? `${I('clock')} Juega en ${L.fmtFalta(st.min)}` : `${I('clock')} Programado`;
+  else estado = `${I('clock')} Ya jugó · falta registrar el resultado`;
+
+  return `<section class="detail" style="--c:${s.color}">
+    <header class="detail-head">
+      <div class="detail-title">
+        <span class="eyebrow">Pronóstico para</span>
+        <h2>${esc(s.pais)} <span class="accent">${L.fmtHora(s.hora)}</span></h2>
+        <div class="status-line"><span>${L.fmtFecha(f, true)}</span><span class="dot-sep"></span><span class="row" style="gap:6px">${estado}</span></div>
+      </div>
+      ${renderResultado(s, r, p)}
+    </header>
+    <div class="detail-body">
+      <div class="panel">
+        <div class="panel-head"><h3>Sorteos anteriores y su jaladera</h3><span class="hint">Toca un número para ver en qué listas aparece</span></div>
+        ${grupos.map((g) => renderGrupo(g, p, r)).join('')}
+      </div>
+      <aside class="panel picks">${renderPicks(p, r)}</aside>
+    </div>
+  </section>`;
+}
+
+function renderResultado(s, r, p) {
+  const f = state.fecha;
+  if (r && !state.editando) {
+    const c = p.map.get(r.numero);
+    const badge = !p.conLista ? '' : c
+      ? `<span class="badge ok">${I('check')} Estaba en la lista${c.count >= 2 ? ` ×${c.count}` : ''}</span>`
+      : `<span class="badge no">${I('x')} No estaba en la lista</span>`;
+    return `<div class="result-box ${c ? 'is-hit' : ''}">
+      ${ball(r.numero, 'lg', 'pop')}
+      <div class="result-meta">
+        <span class="eyebrow">Resultado</span>
+        ${badge}
+        ${r.autor ? `<small>Registrado por ${esc(r.autor)}</small>` : ''}
+        <div class="row">
+          <button class="btn btn-ghost btn-sm" data-act="editarRes">${I('edit')} Cambiar</button>
+          <button class="btn btn-ghost btn-sm danger" data-act="borrarRes" data-id="${r.id}">${I('trash')} Borrar</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (f > L.hoyISO()) return `<div class="result-box"><div class="result-meta"><span class="eyebrow">Resultado</span><span class="muted">Este sorteo aún no se juega</span></div></div>`;
+  return `<form class="result-form" data-form="resultado" data-id="${s.id}">
+    <label class="eyebrow" for="numInput">${r ? 'Corregir el número' : '¿Qué número salió?'}</label>
+    <div class="row">
+      <input id="numInput" class="num-input" inputmode="numeric" maxlength="2" placeholder="00" autocomplete="off" value="${r ? r.numero : ''}" aria-label="Número ganador">
+      <button class="btn btn-primary" type="submit">${I('check')} Guardar</button>
+      ${state.editando ? `<button class="btn btn-ghost" type="button" data-act="cancelarEdicion">Cancelar</button>` : ''}
+    </div>
+  </form>`;
+}
+
+function chip(n, p, r) {
+  const c = p.map.get(n);
+  const cls = ['chip'];
+  if (c && c.count >= 2) cls.push('rep');
+  if (r && r.numero === n) cls.push('hit');
+  if (state.hl === n) cls.push('hl');
+  return `<button class="${cls.join(' ')}" data-act="hl" data-n="${n}">${n}${c && c.count >= 2 ? `<sup>×${c.count}</sup>` : ''}</button>`;
+}
+
+function renderGrupo(g, p, r) {
+  const items = g.items.map((it) => {
+    if (!it.res) {
+      return `<div class="src src-pending"><div class="src-id"><span class="src-time">${L.fmtHora(it.sorteo.hora)}</span>${ballVacia('sm')}</div>
+        <div class="src-body muted">Aún no se registra este resultado.</div></div>`;
+    }
+    const lista = state.jal[it.res.numero] || [];
+    return `<div class="src"><div class="src-id"><span class="src-time">${L.fmtHora(it.sorteo.hora)}</span>${ball(it.res.numero, 'sm', '', `--c:${it.sorteo.color}`)}</div>
+      <div class="src-body">
+        <div class="src-label">Jaladera del <b>${it.res.numero}</b> · ${lista.length} números</div>
+        ${lista.length ? `<div class="chips">${lista.map((n) => chip(n, p, r)).join('')}</div>`
+          : `<span class="muted">${hayJaladeras() ? 'Este número no tiene lista cargada.' : 'Importa la lista para ver su jaladera.'}</span>`}
+      </div></div>`;
+  }).join('');
+  return `<div class="day-group">
+    <div class="day-group-head"><span class="tag">${g.rel === 'mismo' ? 'Mismo día' : 'Día anterior'}</span><strong>${L.fmtFecha(g.fecha)}</strong></div>
+    ${items}
+  </div>`;
+}
+
+function renderPicks(p, r) {
+  if (!hayJaladeras()) {
+    return `<div class="empty">${I('upload')}<strong>Sin lista de jaladeras</strong><p>Importa tu Excel para ver el pronóstico.</p>
+      <button class="btn btn-primary" data-act="importar">Importar Excel</button></div>`;
+  }
+  if (!p.fuentes.length) {
+    return `<div class="empty">${I('clock')}<strong>Esperando resultados</strong><p>Registra los sorteos anteriores para calcular el pronóstico.</p></div>`;
+  }
+  if (!p.top) {
+    return `<div class="empty">${I('info')}<strong>Sin números para sugerir</strong><p>Los números anteriores no tienen jaladera cargada.</p></div>`;
+  }
+  const top = p.top;
+  const porque = top.count >= 2
+    ? `Aparece en <b>${top.count} jaladeras</b> a la vez`
+    : `Es el primero en la jaladera del <b>${p.fuentes[top.de[0]].numero}</b>`;
+  const fuertes = p.ranking.slice(1, 6);
+  const nRep = p.ranking.filter((c) => c.count >= 2).length;
+  return `
+    <div class="top-pick">
+      <span class="eyebrow">El más probable</span>
+      ${ball(top.numero, 'xl', 'gold pop')}
+      <p>${porque}</p>
+      ${p.pendientes ? `<p class="warn" style="margin-top:6px">Faltan ${p.pendientes} resultado${p.pendientes > 1 ? 's' : ''} anterior${p.pendientes > 1 ? 'es' : ''}: el pronóstico puede cambiar.</p>` : ''}
+      ${fuertes.length ? `<div class="also"><span class="eyebrow">Le siguen</span>
+        <div class="row">${fuertes.map((c) => ball(c.numero, 'sm', 'gold')).join('')}</div></div>` : ''}
+    </div>
+    <div class="panel-head"><h3>Todos los números · ${p.ranking.length}</h3>${nRep ? `<span class="hint">${nRep} se repiten</span>` : ''}</div>
+    <div class="chips">${p.ranking.map((c) => chip(c.numero, p, r)).join('')}</div>
+    <div class="legend">
+      <span><i class="rep"></i> Se repite (×2 = en 2 listas)</span>
+      ${r ? '<span><i class="hit"></i> Número que salió</span>' : ''}
+    </div>`;
+}
+
+// ================================================================ Vista: HISTORIAL
+const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+function renderHistorial() {
+  const mes = state.histMes;
+  const [y, m] = mes.split('-').map(Number);
+  const hoy = L.hoyISO();
+  const mesActual = hoy.slice(0, 7);
+  const ultimo = mes === mesActual ? Number(hoy.slice(8)) : new Date(y, m, 0).getDate();
+  const dias = [];
+  for (let d = ultimo; d >= 1; d--) dias.push(`${mes}-${L.pad2(d)}`);
+  const paises = L.paisesActivos(state.sorteos);
+  const cadenas = paises.map((p) => activos().filter((s) => s.pais === p));
+
+  const delMes = state.resultados.filter((r) => r.fecha.startsWith(mes) && sorteoPorId(r.sorteo_id)?.activo);
+  const evs = delMes.map((r) => state.ev.get(r.id)).filter(Boolean);
+  const ac = evs.filter((e) => e.acierto).length;
+
+  const cell = (d, s, first) => {
+    const r = resDe(d, s.id);
+    const g = first ? ' class="g-start"' : '';
+    if (!r) return `<td${g}><button class="hcell empty" data-act="irA" data-f="${d}" data-id="${s.id}" aria-label="Registrar ${esc(s.pais)} ${L.fmtHora(s.hora)} del ${d}">·</button></td>`;
+    const ev = state.ev.get(r.id);
+    const tip = `<b>${r.numero}</b> · ${esc(s.pais)} ${L.fmtHora(s.hora)}<br>${ev ? (ev.acierto ? `Estaba en la lista${ev.count > 1 ? ` (×${ev.count})` : ''}` : 'No estaba en la lista') : 'Sin pronóstico'}${r.autor ? `<br>Por ${esc(r.autor)}` : ''}`;
+    return `<td${g}><button class="hcell ${ev?.acierto ? 'hit' : ''}" data-act="irA" data-f="${d}" data-id="${s.id}" data-tip="${esc(tip)}">
+      ${ball(r.numero, 'sm', '', `--c:${s.color}`)}${ev?.acierto ? `<span class="tick">${I('check')}</span>` : ''}</button></td>`;
+  };
+
+  return `
+    <div class="page-head">
+      <div><h1>Historial</h1><p>Toca cualquier casilla para ver su pronóstico o registrar el número.</p></div>
+      <div class="month-nav">
+        <button class="icon-btn" data-act="mes" data-d="-1" aria-label="Mes anterior">${I('left')}</button>
+        <strong>${MESES[m - 1]} ${y}</strong>
+        <button class="icon-btn" data-act="mes" data-d="1" aria-label="Mes siguiente" ${mes >= mesActual ? 'disabled' : ''}>${I('right')}</button>
+      </div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><span>Resultados del mes</span><strong>${delMes.length}</strong></div>
+      <div class="kpi accent"><span>Aciertos con la jaladera</span><strong>${ac}</strong><small>de ${evs.length} con pronóstico</small></div>
+      <div class="kpi"><span>Efectividad</span><strong>${evs.length ? Math.round((ac / evs.length) * 100) : 0}%</strong></div>
+    </div>
+    ${!dias.length ? '<div class="empty">Este mes aún no empieza.</div>' : `
+    <div class="table-wrap"><table class="hist">
+      <thead>
+        <tr><th rowspan="2" style="text-align:left;padding-left:16px">Fecha</th>
+          ${paises.map((p, i) => `<th colspan="${cadenas[i].length}" class="g-start" style="--c:${cadenas[i][0].color}">${esc(p)}</th>`).join('')}</tr>
+        <tr>${cadenas.map((cad) => cad.map((s, j) => `<th${j === 0 ? ' class="g-start"' : ''}>${L.fmtHora(s.hora)}</th>`).join('')).join('')}</tr>
+      </thead>
+      <tbody>
+        ${dias.map((d) => `<tr class="${d === hoy ? 'today' : ''}"><th scope="row">${L.fmtFecha(d)}</th>
+          ${cadenas.map((cad) => cad.map((s, j) => cell(d, s, j === 0)).join('')).join('')}</tr>`).join('')}
+      </tbody>
+    </table></div>`}`;
+}
+
+// ================================================================ Vista: ESTADÍSTICAS
+function renderStats() {
+  const hoy = L.hoyISO();
+  const rango = state.statsRango;
+  const desde = rango ? L.addDias(hoy, -(rango - 1)) : '0000-00-00';
+  const act = activos();
+  const idsAct = new Set(act.map((s) => s.id));
+  const res = state.resultados.filter((r) => r.fecha >= desde && r.fecha <= hoy && idsAct.has(r.sorteo_id));
+  const evs = res.map((r) => ({ r, e: state.ev.get(r.id) })).filter((x) => x.e);
+  const aciertos = evs.filter((x) => x.e.acierto);
+  const fuertes = aciertos.filter((x) => x.e.count >= 2);
+  const promLista = evs.length ? evs.reduce((a, x) => a + x.e.total, 0) / evs.length : 0;
+
+  const seg = `<div class="seg" role="group" aria-label="Periodo">
+    ${[[30, '30 días'], [90, '90 días'], [0, 'Todo']].map(([v, t]) => `<button class="${rango === v ? 'on' : ''}" data-act="rango" data-v="${v}">${t}</button>`).join('')}
+  </div>`;
+
+  if (!res.length) {
+    return `<div class="page-head"><div><h1>Estadísticas</h1><p>Cómo le ha ido a la jaladera.</p></div>${seg}</div>
+      <div class="empty">${I('chart')}<strong>Todavía no hay resultados en este periodo</strong><p>Registra resultados en la pestaña Hoy y aquí aparecerán los números.</p></div>`;
+  }
+
+  // Efectividad por sorteo
+  const porSorteo = act.map((s) => {
+    const e = evs.filter((x) => x.r.sorteo_id === s.id);
+    const a = e.filter((x) => x.e.acierto).length;
+    return { s, n: e.length, a, pct: e.length ? a / e.length : 0 };
+  });
+
+  // Frecuencia 00-99
+  const freq = Array(100).fill(0);
+  const ultimo = Array(100).fill(null);
+  for (const r of res) { const i = +r.numero; freq[i]++; }
+  for (const r of state.resultados) { const i = +r.numero; if (!ultimo[i] || r.fecha > ultimo[i]) ultimo[i] = r.fecha; }
+  const max = Math.max(1, ...freq);
+  const calientes = freq.map((c, i) => ({ n: L.pad2(i), c, u: ultimo[i] })).filter((x) => x.c > 0)
+    .sort((a, b) => b.c - a.c || (b.u || '').localeCompare(a.u || '')).slice(0, 8);
+  const diasDesde = (f) => f ? Math.round((L.parseISO(hoy) - L.parseISO(f)) / 86400000) : null;
+  const frios = freq.map((c, i) => ({ n: L.pad2(i), d: diasDesde(ultimo[i]) }))
+    .sort((a, b) => (b.d ?? 1e9) - (a.d ?? 1e9) || a.n.localeCompare(b.n)).slice(0, 8);
+
+  const recientes = [...aciertos].sort((a, b) => b.r.fecha.localeCompare(a.r.fecha) || b.r.created_at?.localeCompare(a.r.created_at || '') || 0).slice(0, 6);
+
+  return `
+    <div class="page-head"><div><h1>Estadísticas</h1><p>Cómo le ha ido a la jaladera ${rango ? `en los últimos ${rango} días` : 'desde el inicio'}.</p></div>${seg}</div>
+    <div class="kpis">
+      <div class="kpi"><span>Resultados registrados</span><strong>${res.length}</strong></div>
+      <div class="kpi accent"><span>Aciertos</span><strong>${aciertos.length}</strong><small>de ${evs.length} con pronóstico</small></div>
+      <div class="kpi"><span>Efectividad</span><strong>${evs.length ? Math.round((aciertos.length / evs.length) * 100) : 0}%</strong><small>con listas de ~${Math.round(promLista)} números</small></div>
+      <div class="kpi"><span>Aciertos con número repetido</span><strong>${fuertes.length}</strong><small>salió uno que estaba en 2+ listas</small></div>
+    </div>
+    <div class="stats-grid">
+      <div class="card">
+        <h3>Efectividad por sorteo</h3>
+        <p class="sub">Veces que el número ganador estaba en la lista pronosticada.</p>
+        <div class="bars">${porSorteo.map((x) => `
+          <div class="bar-row" style="--c:${x.s.color}" data-tip="<b>${esc(x.s.pais)} ${L.fmtHora(x.s.hora)}</b><br>${x.a} aciertos de ${x.n} (${Math.round(x.pct * 100)}%)">
+            <span class="lbl"><i></i>${esc(x.s.pais === 'Costa Rica' ? 'CR' : x.s.pais === 'Nicaragua' ? 'Nica' : x.s.pais)} ${L.fmtHora(x.s.hora)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${(x.pct * 100).toFixed(1)}%"></div></div>
+            <span class="val"><b>${Math.round(x.pct * 100)}%</b> · ${x.a}/${x.n}</span>
+          </div>`).join('')}
+        </div>
+      </div>
+      <div class="card">
+        <h3>¿Qué números salen más?</h3>
+        <p class="sub">Veces que salió cada número del 00 al 99 en el periodo.</p>
+        <div class="heat">${freq.map((c, i) => {
+          const pct = c ? Math.round(18 + (c / max) * 82) : 0;
+          const n = L.pad2(i);
+          return `<button class="heat-cell ${pct > 55 ? 'dark' : ''}" style="--p:${pct}%" data-act="verJal" data-n="${n}"
+            data-tip="<b>${n}</b> · salió ${c} ${c === 1 ? 'vez' : 'veces'}${ultimo[i] ? `<br>Última: ${L.fmtFecha(ultimo[i])}` : ''}">${n}</button>`;
+        }).join('')}</div>
+        <div class="heat-scale"><span>0</span><span class="grad"></span><span>${max} ${max === 1 ? 'vez' : 'veces'}</span></div>
+      </div>
+      <div class="card">
+        <h3>Calientes y fríos</h3>
+        <p class="sub">Los que más salen en el periodo y los que llevan más días sin salir.</p>
+        <div class="two-col">
+          <div><span class="eyebrow" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;color:var(--gold-2)">${I('flame')} Calientes</span>
+            <div class="rank-list">${calientes.map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(x.n, 'sm', 'gold')}<span class="info"><b>${x.c}</b> ${x.c === 1 ? 'vez' : 'veces'}</span></div>`).join('')}</div></div>
+          <div><span class="eyebrow" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;color:#7dd3fc">${I('snow')} Fríos</span>
+            <div class="rank-list">${frios.map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(x.n, 'sm', '', '--c:#38bdf8')}<span class="info">${x.d === null ? '<b>Nunca</b> ha salido' : `<b>${x.d}</b> días`}</span></div>`).join('')}</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Últimos aciertos</h3>
+        <p class="sub">Cuando el número ganador estaba en la jaladera.</p>
+        ${recientes.length ? `<div class="rank-list hit-list">${recientes.map((x) => {
+          const s = sorteoPorId(x.r.sorteo_id);
+          return `<div class="rank-item">${ball(x.r.numero, 'sm', '', `--c:${s.color}`)}
+            <span class="info"><b>${esc(s.pais)} ${L.fmtHora(s.hora)}</b><br>${L.fmtFecha(x.r.fecha)}${x.r.autor ? ` · ${esc(x.r.autor)}` : ''}</span>
+            ${x.e.count >= 2 ? `<span class="badge gold">×${x.e.count}</span>` : `<span class="badge ok">${I('check')}</span>`}</div>`;
+        }).join('')}</div>` : `<div class="empty">${I('target')}<strong>Aún sin aciertos</strong><p>¡Ya caerá!</p></div>`}
+      </div>
+    </div>`;
+}
+
+// ================================================================ Vista: JALADERAS
+function renderJaladeras() {
+  const claves = Object.keys(state.jal);
+  if (!claves.length) {
+    return `<div class="page-head"><div><h1>Jaladeras</h1><p>La lista de números que "jala" cada número.</p></div></div>
+      <div class="empty" style="padding:36px 20px">${I('upload')}<strong>Todavía no hay lista cargada</strong>
+        <p>Sube tu archivo de Excel (.xlsx, .xls o .csv) con la jaladera de cada número.</p>
+        <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button>
+        ${formatosAyuda()}
+      </div>`;
+  }
+  const q = L.normNum(state.jalBuscar);
+  const qRaw = state.jalBuscar.trim();
+  const cards = [];
+  for (let i = 0; i < 100; i++) {
+    const n = L.pad2(i);
+    const lista = state.jal[n] || [];
+    if (qRaw && !(n === q || lista.includes(q))) continue;
+    cards.push(`<button class="jcard ${lista.length ? '' : 'vacia'}" data-act="editJal" data-n="${n}">
+      <div class="jcard-head">${ball(n, 'sm', n === q ? 'gold' : '')}<span>${lista.length ? `${lista.length} números` : 'Sin lista'}</span>${I('edit')}</div>
+      ${lista.length ? `<div class="chips chips-sm">${lista.map((x) => `<span class="chip ${q && x === q ? 'hl' : ''}">${x}</span>`).join('')}</div>` : ''}
+    </button>`);
+  }
+  return `
+    <div class="page-head">
+      <div><h1>Jaladeras</h1><p>${claves.length} números con lista. Toca una tarjeta para editarla.</p></div>
+      <div class="toolbar">
+        <label class="search">${I('search')}<input class="input" id="jalBuscar" inputmode="numeric" maxlength="2" placeholder="Buscar número" value="${esc(state.jalBuscar)}" autocomplete="off"></label>
+        <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button>
+      </div>
+    </div>
+    ${qRaw ? `<p class="muted" style="margin:-6px 0 14px">Mostrando el ${esc(q || qRaw)} y las listas donde aparece (${cards.length}).</p>` : ''}
+    <div class="jgrid">${cards.join('') || '<div class="empty">Sin coincidencias.</div>'}</div>`;
+}
+
+function formatosAyuda() {
+  return `<div class="formats">
+    <div class="format"><b>Por filas (recomendado)</b>El número en la primera columna y su jaladera a la derecha.
+      <table class="mini-table"><tr><td>43</td><td>12</td><td>34</td><td>56</td><td>…</td></tr><tr><td>44</td><td>07</td><td>19</td><td>88</td><td>…</td></tr></table></div>
+    <div class="format"><b>Lista en una celda</b>Los números separados por guion, coma o espacio.
+      <table class="mini-table"><tr><td>43</td><td>12-34-56-78</td></tr><tr><td>44</td><td>07, 19, 88</td></tr></table></div>
+    <div class="format"><b>Por columnas</b>Encabezados 00 a 99 y la lista de cada número hacia abajo.
+      <table class="mini-table"><tr><td>00</td><td>01</td><td>02</td><td>…</td></tr><tr><td style="background:none;font-weight:400">15</td><td style="background:none;font-weight:400">22</td><td style="background:none;font-weight:400">40</td><td style="background:none;font-weight:400">…</td></tr></table></div>
+  </div>`;
+}
+
+// ================================================================ Vista: AJUSTES
+function renderAjustes() {
+  const paises = [...new Set(state.sorteos.map((s) => s.pais))];
+  const nombre = pref.get('nombre') || '';
+  return `
+    <div class="page-head"><div><h1>Ajustes</h1><p>Sorteos, tu nombre y el PIN del grupo.</p></div></div>
+    <div class="settings">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:4px"><h3>Sorteos</h3>
+          <button class="btn btn-sm btn-primary" data-act="nuevoSorteo">${I('plus')} Agregar sorteo</button></div>
+        <p class="sub">El pronóstico usa los sorteos anteriores del mismo país. El primero del día usa los del día anterior.</p>
+        ${paises.map((p) => {
+          const lista = state.sorteos.filter((s) => s.pais === p).sort((a, b) => a.hora.localeCompare(b.hora));
+          return `<div class="sgroup" style="--c:${lista[0].color}"><h4><i></i>${esc(p)}</h4>
+            ${lista.map((s) => `<div class="srow ${s.activo ? '' : 'off'}">
+              <span class="sdot" style="--c:${s.color}">${I('clock')}</span>
+              <div class="info"><b>${L.fmtHora(s.hora)}${s.nombre ? ` · ${esc(s.nombre)}` : ''}</b>
+                <small>${s.activo ? 'Activo' : 'Pausado (no aparece en Hoy)'}</small></div>
+              <button class="icon-btn" data-act="editarSorteo" data-id="${s.id}" aria-label="Editar">${I('edit')}</button>
+              <button class="icon-btn" data-act="borrarSorteo" data-id="${s.id}" aria-label="Borrar" style="color:var(--red)">${I('trash')}</button>
+            </div>`).join('')}
+          </div>`;
+        }).join('') || '<div class="empty">No hay sorteos.</div>'}
+      </div>
+      <div style="display:grid;gap:14px">
+        <div class="card">
+          <h3>Tu nombre</h3>
+          <p class="sub">Aparece como "Registrado por" cuando guardas un resultado. Se guarda solo en este equipo.</p>
+          <form class="row" data-form="nombre" style="flex-wrap:nowrap">
+            <input class="input" id="nombreIn" maxlength="40" placeholder="Ej. Carlos" value="${esc(nombre)}" autocomplete="nickname">
+            <button class="btn btn-primary">Guardar</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>PIN del grupo</h3>
+          <p class="sub">Cualquiera con el enlace puede ver. Para registrar o cambiar datos se pide el PIN.</p>
+          <div class="row">
+            <button class="btn" data-act="cambiarPin">${I('lock')} ${state.tienePin === false ? 'Crear PIN' : 'Cambiar PIN'}</button>
+            ${pref.get('pin') ? `<button class="btn btn-ghost" data-act="olvidarPin">Olvidar PIN en este equipo</button>` : ''}
+          </div>
+        </div>
+        <div class="card">
+          <h3>Datos</h3>
+          <div class="info-list">
+            <span>Almacenamiento: <b>${store.modo === 'supabase' ? 'En la nube, compartido y en vivo' : 'Local (solo este navegador)'}</b></span>
+            <span>Resultados guardados: <b>${state.resultados.length}</b></span>
+            <span>Números con jaladera: <b>${Object.keys(state.jal).length}</b> de 100</span>
+          </div>
+          <div class="row" style="margin-top:14px"><button class="btn" data-act="importar">${I('upload')} Importar Excel de jaladeras</button></div>
+        </div>
+      </div>
+    </div>`;
+}
+
+// ================================================================ Modales
+function modal(html, { onClose, wide } = {}) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop';
+  wrap.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
+  $('#modalRoot').appendChild(wrap);
+  let cerrado = false;
+  const cerrar = () => {
+    if (cerrado) return; cerrado = true;
+    document.removeEventListener('keydown', onKey);
+    wrap.classList.add('closing');
+    setTimeout(() => wrap.remove(), 140);
+    onClose?.();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') cerrar(); };
+  document.addEventListener('keydown', onKey);
+  wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) cerrar(); });
+  $$('[data-close]', wrap).forEach((b) => b.addEventListener('click', cerrar));
+  setTimeout(() => $('input:not([type=checkbox]):not([type=hidden]), textarea, .btn-primary', wrap)?.focus(), 40);
+  return { el: wrap, cerrar };
+}
+const modalAbierto = () => !!$('#modalRoot').children.length;
+
+function confirmar({ titulo, texto, boton = 'Borrar', peligro = true }) {
+  return new Promise((res) => {
+    let ok = false;
+    const m = modal(`<div class="modal-form">
+      <div class="modal-icon ${peligro ? 'red' : ''}">${I(peligro ? 'trash' : 'info')}</div>
+      <h3>${titulo}</h3><p class="muted">${texto}</p>
+      <div class="modal-actions"><button class="btn btn-ghost" data-close>Cancelar</button>
+        <button class="btn ${peligro ? 'btn-danger' : 'btn-primary'}" id="okBtn">${boton}</button></div></div>`,
+    { onClose: () => res(ok) });
+    $('#okBtn', m.el).addEventListener('click', () => { ok = true; m.cerrar(); });
+  });
+}
+
+function modalPedirPin() {
+  return new Promise((res) => {
+    let pin = null;
+    const m = modal(`<form class="modal-form">
+      <div class="modal-icon">${I('lock')}</div>
+      <h3>PIN del grupo</h3>
+      <p class="muted">Para guardar o cambiar datos escribe el PIN que comparten en el grupo.</p>
+      <input type="password" id="pinIn" class="input input-lg" autocomplete="current-password" placeholder="••••" required>
+      <label class="check"><input type="checkbox" id="pinRec" checked> Recordar en este equipo</label>
+      <p class="form-error" id="pinErr"></p>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="pinOk">Continuar</button></div>
+    </form>`, { onClose: () => res(pin) });
+    $('form', m.el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = $('#pinIn', m.el).value;
+      const btn = $('#pinOk', m.el);
+      btn.disabled = true; btn.textContent = 'Verificando…';
+      const ok = await store.verificarPin(v).catch(() => false);
+      if (ok) {
+        pref.del('pin'); pref.set('pin', v, $('#pinRec', m.el).checked);
+        pin = v; m.cerrar();
+      } else {
+        $('#pinErr', m.el).textContent = 'PIN incorrecto. Inténtalo de nuevo.';
+        btn.disabled = false; btn.textContent = 'Continuar';
+        $('#pinIn', m.el).select();
+      }
+    });
+  });
+}
+
+function modalPin(cambiar) {
+  return new Promise((res) => {
+    let ok = false;
+    const m = modal(`<form class="modal-form">
+      <div class="modal-icon">${I('lock')}</div>
+      <h3>${cambiar ? 'Cambiar PIN del grupo' : 'Crea el PIN del grupo'}</h3>
+      <p class="muted">${cambiar ? 'Escribe el PIN actual y el nuevo.' : 'Es la primera vez que se guardan datos. Inventa un PIN y compártelo solo con tus compañeros: se pedirá para registrar resultados.'}</p>
+      ${cambiar ? '<label class="field">PIN actual<input type="password" id="pinA" class="input" autocomplete="current-password" required></label>' : ''}
+      <div class="grid2">
+        <label class="field">PIN nuevo<input type="password" id="pinN" class="input" minlength="4" maxlength="64" autocomplete="new-password" required></label>
+        <label class="field">Repetir<input type="password" id="pinR" class="input" minlength="4" maxlength="64" autocomplete="new-password" required></label>
+      </div>
+      <p class="form-error" id="pinErr"></p>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="pinOk">${cambiar ? 'Cambiar PIN' : 'Crear PIN'}</button></div>
+    </form>`, { onClose: () => res(ok) });
+    $('form', m.el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const n = $('#pinN', m.el).value, r = $('#pinR', m.el).value;
+      const err = $('#pinErr', m.el);
+      if (n.length < 4) { err.textContent = 'Usa al menos 4 caracteres.'; return; }
+      if (n !== r) { err.textContent = 'Los PIN no coinciden.'; return; }
+      const btn = $('#pinOk', m.el); btn.disabled = true;
+      try {
+        await store.establecerPin(cambiar ? $('#pinA', m.el).value : '', n);
+        pref.del('pin'); pref.set('pin', n, true);
+        state.tienePin = true; ok = true; m.cerrar();
+        toast(cambiar ? 'PIN cambiado' : 'PIN creado. ¡Compártelo con el grupo!', 'ok');
+      } catch (ex) {
+        err.textContent = ex instanceof PinError ? 'El PIN actual no es correcto.' : ex.message;
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+/** Ejecuta fn(pin) pidiendo el PIN si hace falta. Devuelve CANCEL si el usuario cancela. */
+async function conPin(fn) {
+  if (state.tienePin !== true) {
+    state.tienePin = await store.tienePin();
+    if (!state.tienePin) { if (!(await modalPin(false))) return CANCEL; }
+  }
+  let pin = pref.get('pin');
+  for (let i = 0; i < 3; i++) {
+    if (!pin) { pin = await modalPedirPin(); if (!pin) return CANCEL; }
+    try { return await fn(pin); } catch (e) {
+      if (e instanceof PinError && e.code === 'PIN') { pref.del('pin'); pin = null; toast('El PIN cambió o es incorrecto', 'error'); continue; }
+      if (e instanceof PinError && e.code === 'SIN_PIN') { state.tienePin = false; return conPin(fn); }
+      throw e;
+    }
+  }
+  return CANCEL;
+}
+
+function modalNombre() {
+  const m = modal(`<form class="modal-form">
+    <div class="modal-icon">${I('trophy')}</div>
+    <h3>¿Cómo te llamas?</h3>
+    <p class="muted">Aparece como "Registrado por" en los resultados que guardes.</p>
+    <input class="input input-lg" id="nomIn" maxlength="40" value="${esc(pref.get('nombre') || '')}" placeholder="Tu nombre" autocomplete="nickname" style="letter-spacing:0">
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary">Guardar</button></div>
+  </form>`);
+  $('form', m.el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = $('#nomIn', m.el).value.trim();
+    if (v) pref.set('nombre', v); else pref.del('nombre');
+    m.cerrar(); render();
+  });
+}
+
+const COLORES = ['#38bdf8', '#f43f5e', '#34d399', '#a78bfa', '#fb923c', '#facc15', '#f472b6', '#2dd4bf'];
+function modalSorteo(s) {
+  const nuevo = !s;
+  s = s || { pais: '', hora: '', nombre: '', color: COLORES[2], activo: true };
+  const paises = [...new Set(state.sorteos.map((x) => x.pais))];
+  const m = modal(`<form class="modal-form">
+    <h3>${nuevo ? 'Agregar sorteo' : 'Editar sorteo'}</h3>
+    <div class="grid2">
+      <label class="field">País o lotería<input class="input" id="sPais" list="paisesDL" required maxlength="40" value="${esc(s.pais)}" placeholder="Ej. Honduras"></label>
+      <label class="field">Hora<input class="input" id="sHora" type="time" required value="${esc(s.hora)}"></label>
+    </div>
+    <datalist id="paisesDL">${paises.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+    <label class="field">Nombre (opcional)<input class="input" id="sNombre" maxlength="40" value="${esc(s.nombre)}" placeholder="Ej. Diaria, Tica, Juega 3…"></label>
+    <div class="field">Color
+      <div class="swatches">${COLORES.map((c) => `<button type="button" class="swatch ${c === s.color ? 'on' : ''}" style="--sw:${c}" data-c="${c}" aria-label="Color ${c}"></button>`).join('')}
+        <input type="color" id="sColor" value="${esc(s.color)}" aria-label="Otro color"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="sActivo" ${s.activo ? 'checked' : ''}> Activo (aparece en Hoy y en el pronóstico)</label>
+    <p class="muted" style="font-size:13px">Los sorteos del mismo país forman una cadena: cada uno se pronostica con los anteriores del día.</p>
+    <p class="form-error" id="sErr"></p>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" id="sOk">Guardar</button></div>
+  </form>`);
+  const el = m.el;
+  const setColor = (c) => { $('#sColor', el).value = c; $$('.swatch', el).forEach((b) => b.classList.toggle('on', b.dataset.c === c)); };
+  $$('.swatch', el).forEach((b) => b.addEventListener('click', () => setColor(b.dataset.c)));
+  $('#sColor', el).addEventListener('input', (e) => setColor(e.target.value));
+  $('#sPais', el).addEventListener('change', (e) => {
+    const ex = state.sorteos.find((x) => x.pais.toLowerCase() === e.target.value.trim().toLowerCase());
+    if (ex && nuevo) { e.target.value = ex.pais; setColor(ex.color); }
+  });
+  $('form', el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const datos = { id: s.id, pais: $('#sPais', el).value.trim(), hora: $('#sHora', el).value, nombre: $('#sNombre', el).value.trim(), color: $('#sColor', el).value, activo: $('#sActivo', el).checked };
+    if (!datos.pais || !datos.hora) { $('#sErr', el).textContent = 'País y hora son obligatorios.'; return; }
+    $('#sOk', el).disabled = true;
+    try {
+      const r = await conPin((pin) => store.guardarSorteo(pin, datos));
+      if (r === CANCEL) { $('#sOk', el).disabled = false; return; }
+      m.cerrar(); toast(nuevo ? 'Sorteo agregado' : 'Sorteo actualizado', 'ok'); await recargar();
+    } catch (ex) { $('#sErr', el).textContent = ex.message; $('#sOk', el).disabled = false; }
+  });
+}
+
+function modalJaladera(n) {
+  const lista = state.jal[n] || [];
+  const m = modal(`<form class="modal-form">
+    <div class="row" style="gap:12px">${ball(n, 'md', 'gold')}<div><h3 style="margin:0">Jaladera del ${n}</h3><p class="muted">${lista.length} números</p></div></div>
+    <label class="field">Números (separados por espacio, coma o guion)
+      <textarea class="input" id="jTxt" rows="5">${lista.join(' ')}</textarea></label>
+    <p class="form-error" id="jErr"></p>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" id="jOk">Guardar</button></div>
+  </form>`);
+  $('form', m.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const partes = $('#jTxt', m.el).value.split(/[^\d]+/).filter(Boolean);
+    const malos = partes.filter((p) => !L.normNum(p));
+    if (malos.length) { $('#jErr', m.el).textContent = `No son números válidos (00-99): ${malos.slice(0, 5).join(', ')}`; return; }
+    const nueva = [...new Set(partes.map(L.normNum))];
+    try {
+      const r = await conPin((pin) => store.guardarJaladera(pin, n, nueva));
+      if (r === CANCEL) return;
+      m.cerrar(); toast(`Jaladera del ${n} guardada`, 'ok'); await recargar();
+    } catch (ex) { $('#jErr', m.el).textContent = ex.message; }
+  });
+}
+
+async function importarArchivo(file) {
+  let info;
+  try {
+    toast('Leyendo archivo…');
+    info = await leerArchivoJaladeras(file);
+  } catch (e) { toast(e.message, 'error'); return; }
+  const actuales = Object.keys(state.jal).length;
+  const m = modal(`<div class="modal-form">
+    <div class="modal-icon">${I('upload')}</div>
+    <h3>Revisar importación</h3>
+    <p class="muted">${esc(file.name)} · hoja «${esc(info.hoja)}» · formato por ${info.modo}</p>
+    <div class="pv-stats">
+      <div><strong>${info.total}</strong><span>números con lista</span></div>
+      <div><strong>${info.promedio.toFixed(1)}</strong><span>por lista (promedio)</span></div>
+      <div><strong>${info.min}–${info.max}</strong><span>mín – máx</span></div>
+    </div>
+    ${info.faltan.length ? `<p class="warn">${I('alert')} Faltan ${info.faltan.length}: ${info.faltan.slice(0, 24).join(', ')}${info.faltan.length > 24 ? '…' : ''}</p>` : ''}
+    <div class="preview">${info.claves.slice(0, 12).map((k) => `<div class="preview-row">${ball(k, 'sm', 'gold')}<div class="chips chips-sm">${info.datos[k].map((x) => `<span class="chip">${x}</span>`).join('')}</div></div>`).join('')}
+      ${info.claves.length > 12 ? `<p class="muted" style="text-align:center;font-size:13px">y ${info.claves.length - 12} más…</p>` : ''}</div>
+    ${actuales ? `<p class="muted" style="font-size:13px">Esto reemplaza la lista actual (${actuales} números).</p>` : ''}
+    <p class="form-error" id="iErr"></p>
+    <div class="modal-actions"><button class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" id="iOk">Importar ${info.total} números</button></div>
+  </div>`, { wide: true });
+  $('#iOk', m.el).addEventListener('click', async () => {
+    $('#iOk', m.el).disabled = true;
+    try {
+      const r = await conPin((pin) => store.importarJaladeras(pin, info.datos));
+      if (r === CANCEL) { $('#iOk', m.el).disabled = false; return; }
+      m.cerrar(); toast(`¡Listo! ${info.total} jaladeras importadas`, 'ok'); await recargar();
+    } catch (ex) { $('#iErr', m.el).textContent = ex.message; $('#iOk', m.el).disabled = false; }
+  });
+}
+
+// ================================================================ Feedback
+function toast(msg, tipo = 'info') {
+  const icon = { ok: 'check', error: 'alert', win: 'trophy', info: 'info' }[tipo];
+  const el = document.createElement('div');
+  el.className = `toast toast-${tipo}`;
+  el.innerHTML = `${I(icon)}<span>${esc(msg)}</span>`;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, tipo === 'win' ? 5000 : 3500);
+}
+
+async function celebrar() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  try {
+    const { default: confetti } = await import('https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/+esm');
+    const colors = ['#ffc23d', '#ff9a1f', '#34d399', '#38bdf8', '#f43f5e', '#ffffff'];
+    confetti({ particleCount: 140, spread: 80, origin: { y: 0.65 }, colors });
+    setTimeout(() => confetti({ particleCount: 80, angle: 60, spread: 60, origin: { x: 0 }, colors }), 220);
+    setTimeout(() => confetti({ particleCount: 80, angle: 120, spread: 60, origin: { x: 1 }, colors }), 380);
+  } catch { /* sin confeti */ }
+}
+
+// ================================================================ Acciones
+async function guardarResultado(form) {
+  const sorteoId = form.dataset.id;
+  const s = sorteoPorId(sorteoId);
+  const numero = L.normNum($('#numInput', form).value);
+  if (!numero) { toast('Escribe un número del 00 al 99', 'error'); $('#numInput', form).focus(); return; }
+  const btn = $('button[type=submit]', form); btn.disabled = true;
+  try {
+    const r = await conPin((pin) => store.guardarResultado(pin, { sorteo_id: sorteoId, fecha: state.fecha, numero, autor: pref.get('nombre') }));
+    if (r === CANCEL) { btn.disabled = false; return; }
+    state.editando = false;
+    await recargar();
+    const res = resDe(state.fecha, sorteoId);
+    const ev = res && state.ev.get(res.id);
+    if (ev?.acierto) {
+      celebrar();
+      toast(`¡Pegó! El ${numero} estaba en la lista${ev.count >= 2 ? ` (en ${ev.count} jaladeras)` : ''}`, 'win');
+    } else {
+      toast(`Guardado: ${s.pais} ${L.fmtHora(s.hora)} → ${numero}`, 'ok');
+    }
+    const cad = L.cadenaDe(state.sorteos, s);
+    const i = cad.findIndex((x) => x.id === s.id);
+    if (i >= 0 && i < cad.length - 1) { state.selId = cad[i + 1].id; render(); }
+  } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+}
+
+function resaltar(n) {
+  state.hl = state.hl === n ? null : n;
+  $$('.chip[data-n]').forEach((c) => c.classList.toggle('hl', c.dataset.n === state.hl));
+}
+
+function irVista(v) {
+  if (!VISTAS.includes(v)) return;
+  state.view = v;
+  if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
+  render();
+  scrollTo({ top: 0 });
+}
+
+const ACCIONES = {
+  reintentar: () => { state.cargando = true; render(); recargar(); },
+  sel: (b) => { state.selId = b.dataset.id; state.editando = false; state.hl = null; render(); },
+  dia: (b) => { state.fecha = L.addDias(state.fecha, +b.dataset.d); state.selId = null; state.editando = false; state.hl = null; render(); },
+  irHoy: () => { state.fecha = L.hoyISO(); state.selId = null; state.editando = false; render(); },
+  calendario: () => { const i = $('#fechaInput'); try { i.showPicker(); } catch { i.focus(); i.click(); } },
+  hl: (b) => resaltar(b.dataset.n),
+  editarRes: () => { state.editando = true; render(); setTimeout(() => $('#numInput')?.select(), 0); },
+  cancelarEdicion: () => { state.editando = false; render(); },
+  borrarRes: async (b) => {
+    const r = state.resultados.find((x) => x.id === b.dataset.id);
+    if (!r) return;
+    const s = sorteoPorId(r.sorteo_id);
+    if (!(await confirmar({ titulo: `¿Borrar el ${r.numero}?`, texto: `Se borra el resultado de ${esc(s.pais)} ${L.fmtHora(s.hora)} del ${L.fmtFecha(r.fecha)}.` }))) return;
+    try { if ((await conPin((pin) => store.borrarResultado(pin, r.id))) !== CANCEL) { toast('Resultado borrado', 'ok'); await recargar(); } }
+    catch (e) { toast(e.message, 'error'); }
+  },
+  irA: (b) => { state.fecha = b.dataset.f; state.selId = b.dataset.id; state.editando = false; irVista('hoy'); },
+  mes: (b) => {
+    const [y, m] = state.histMes.split('-').map(Number);
+    const d = new Date(y, m - 1 + +b.dataset.d, 1);
+    state.histMes = `${d.getFullYear()}-${L.pad2(d.getMonth() + 1)}`; render();
+  },
+  rango: (b) => { state.statsRango = +b.dataset.v; render(); },
+  verJal: (b) => { state.jalBuscar = b.dataset.n; irVista('jaladeras'); },
+  importar: () => { const f = $('#fileIn'); f.value = ''; f.click(); },
+  editJal: (b) => modalJaladera(b.dataset.n),
+  nombre: () => modalNombre(),
+  nuevoSorteo: () => modalSorteo(null),
+  editarSorteo: (b) => modalSorteo(sorteoPorId(b.dataset.id)),
+  borrarSorteo: async (b) => {
+    const s = sorteoPorId(b.dataset.id);
+    const n = state.resultados.filter((r) => r.sorteo_id === s.id).length;
+    if (!(await confirmar({ titulo: `¿Borrar ${esc(s.pais)} ${L.fmtHora(s.hora)}?`,
+      texto: `${n ? `También se borran sus <b>${n}</b> resultados registrados. ` : ''}No se puede deshacer. Si solo quieres ocultarlo, edítalo y desmarca "Activo".` }))) return;
+    try { if ((await conPin((pin) => store.borrarSorteo(pin, s.id))) !== CANCEL) { toast('Sorteo borrado', 'ok'); await recargar(); } }
+    catch (e) { toast(e.message, 'error'); }
+  },
+  cambiarPin: async () => {
+    state.tienePin = await store.tienePin().catch(() => state.tienePin);
+    await modalPin(state.tienePin === true);
+    render();
+  },
+  olvidarPin: () => { pref.del('pin'); toast('PIN olvidado en este equipo', 'ok'); render(); },
+};
+
+const FORMS = {
+  resultado: guardarResultado,
+  nombre: (f) => {
+    const v = $('#nombreIn', f).value.trim();
+    if (v) pref.set('nombre', v); else pref.del('nombre');
+    toast(v ? `¡Hola, ${v}!` : 'Nombre borrado', 'ok'); render();
+  },
+};
+
+// ================================================================ Eventos
+document.addEventListener('click', (e) => {
+  const nav = e.target.closest('[data-nav]');
+  if (nav) { e.preventDefault(); irVista(nav.dataset.nav); return; }
+  const a = e.target.closest('[data-act]');
+  if (a && ACCIONES[a.dataset.act]) { e.preventDefault(); ACCIONES[a.dataset.act](a, e); }
+});
+document.addEventListener('keydown', (e) => {
+  const a = e.target.closest?.('[data-act][role=button]');
+  if (a && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ACCIONES[a.dataset.act]?.(a, e); }
+});
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest('[data-form]');
+  if (f && FORMS[f.dataset.form]) { e.preventDefault(); FORMS[f.dataset.form](f); }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'fechaInput' && e.target.value) {
+    state.fecha = e.target.value; state.selId = null; state.editando = false; render();
+  }
+  if (e.target.id === 'fileIn' && e.target.files[0]) importarArchivo(e.target.files[0]);
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'numInput') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 2);
+  if (e.target.id === 'jalBuscar') { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 2); state.jalBuscar = e.target.value; render(); }
+});
+// Resaltado al pasar el mouse por los números
+document.addEventListener('mouseover', (e) => {
+  const c = e.target.closest('.detail .chip[data-n]');
+  $$('.chip.hv').forEach((x) => { if (!c || x.dataset.n !== c.dataset.n) x.classList.remove('hv'); });
+  if (c) $$(`.detail .chip[data-n="${c.dataset.n}"]`).forEach((x) => x.classList.add('hv'));
+});
+// Tooltip
+const tip = $('#tip');
+document.addEventListener('mousemove', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { tip.hidden = true; return; }
+  tip.innerHTML = t.dataset.tip;
+  tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.clientX + 14, y = e.clientY + 16;
+  if (x + w > innerWidth - 8) x = e.clientX - w - 12;
+  if (y + h > innerHeight - 8) y = e.clientY - h - 12;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+});
+addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
+addEventListener('hashchange', () => irVista(vistaHash()));
+addEventListener('drop', (e) => { if (e.dataTransfer?.files?.[0] && state.view === 'jaladeras') { e.preventDefault(); importarArchivo(e.dataTransfer.files[0]); } });
+addEventListener('dragover', (e) => { if (state.view === 'jaladeras') e.preventDefault(); });
+
+// Refrescar cuenta regresiva y cambio de día
+let diaActual = L.hoyISO();
+setInterval(() => {
+  const hoy = L.hoyISO();
+  if (hoy !== diaActual) { if (state.fecha === diaActual) { state.fecha = hoy; state.selId = null; } diaActual = hoy; }
+  const ae = document.activeElement;
+  const escribiendo = ae && /INPUT|TEXTAREA/.test(ae.tagName) && view.contains(ae);
+  if (state.view === 'hoy' && !modalAbierto() && !escribiendo) render();
+}, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && store) recargar(); });
+
+// ================================================================ Inicio
+(async function iniciar() {
+  render();
+  try {
+    store = await crearStore();
+  } catch (e) {
+    state.cargando = false; state.error = 'No se pudo cargar la conexión a la base de datos. Revisa tu internet.';
+    render(); return;
+  }
+  const live = $('#liveBadge');
+  live.hidden = false;
+  live.className = 'live' + (store.modo === 'local' ? ' local' : '');
+  live.textContent = store.modo === 'local' ? 'Modo local' : 'En vivo';
+  store.tienePin().then((v) => { state.tienePin = v; }).catch(() => {});
+  await recargar();
+  store.suscribir(recargar);
+})();
