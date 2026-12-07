@@ -85,13 +85,13 @@ async function recargar() {
 const activos = () => state.sorteos.filter((s) => s.activo).sort((a, b) => a.hora.localeCompare(b.hora));
 const resDe = (fecha, id) => state.resIdx.get(L.claveRes(fecha, id)) || null;
 const sorteoPorId = (id) => state.sorteos.find((s) => s.id === id);
+/** De dónde salió un resultado (solo para los cargados por el sistema; no se muestran nombres). */
+const origen = (r) => (/^Auto/.test(r.autor || '') ? 'Cargado automáticamente' : r.autor === 'Carga histórica' ? 'Carga histórica' : '');
 const hayJaladeras = () => Object.keys(state.jal).length > 0;
 
 // ================================================================ Render principal
 function render() {
   $$('[data-nav]').forEach((b) => b.classList.toggle('active', b.dataset.nav === state.view && b.tagName === 'BUTTON'));
-  const nombre = pref.get('nombre');
-  $('#userChip').innerHTML = `<span class="avatar">${nombre ? esc(nombre.trim()[0].toUpperCase()) : '?'}</span><span>${nombre ? esc(nombre) : 'Tu nombre'}</span>`;
 
   const a = document.activeElement;
   const keep = a && a.id && view.contains(a) && 'value' in a
@@ -244,7 +244,7 @@ function renderResultado(s, r, p) {
       <div class="result-meta">
         <span class="eyebrow">Resultado</span>
         ${badge}
-        ${r.autor ? `<small>Registrado por ${esc(r.autor)}</small>` : ''}
+        ${origen(r) ? `<small>${esc(origen(r))}</small>` : ''}
         <div class="row">
           <button class="btn btn-ghost btn-sm" data-act="editarRes">${I('edit')} Cambiar</button>
           <button class="btn btn-ghost btn-sm danger" data-act="borrarRes" data-id="${r.id}">${I('trash')} Borrar</button>
@@ -348,7 +348,7 @@ function renderHistorial() {
     const g = first ? ' class="g-start"' : '';
     if (!r) return `<td${g}><button class="hcell empty" data-act="irA" data-f="${d}" data-id="${s.id}" aria-label="Registrar ${esc(s.pais)} ${L.fmtHora(s.hora)} del ${d}">·</button></td>`;
     const ev = state.ev.get(r.id);
-    const tip = `<b>${r.numero}</b> · ${esc(s.pais)} ${L.fmtHora(s.hora)}<br>${ev ? (ev.acierto ? `Estaba en la lista${ev.count > 1 ? ` (×${ev.count})` : ''}` : 'No estaba en la lista') : 'Sin pronóstico'}${r.autor ? `<br>Por ${esc(r.autor)}` : ''}`;
+    const tip = `<b>${r.numero}</b> · ${esc(s.pais)} ${L.fmtHora(s.hora)}<br>${ev ? (ev.acierto ? `Estaba en la lista${ev.count > 1 ? ` (×${ev.count})` : ''}` : 'No estaba en la lista') : 'Sin pronóstico'}${origen(r) ? `<br>${esc(origen(r))}` : ''}`;
     return `<td${g}><button class="hcell ${ev?.acierto ? 'hit' : ''}" data-act="irA" data-f="${d}" data-id="${s.id}" data-tip="${esc(tip)}">
       ${ball(r.numero, 'sm', '', `--c:${s.color}`)}${ev?.acierto ? `<span class="tick">${I('check')}</span>` : ''}</button></td>`;
   };
@@ -471,7 +471,7 @@ function renderStats() {
         ${recientes.length ? `<div class="rank-list hit-list">${recientes.map((x) => {
           const s = sorteoPorId(x.r.sorteo_id);
           return `<div class="rank-item">${ball(x.r.numero, 'sm', '', `--c:${s.color}`)}
-            <span class="info"><b>${esc(s.pais)} ${L.fmtHora(s.hora)}</b><br>${L.fmtFecha(x.r.fecha)}${x.r.autor ? ` · ${esc(x.r.autor)}` : ''}</span>
+            <span class="info"><b>${esc(s.pais)} ${L.fmtHora(s.hora)}</b><br>${L.fmtFecha(x.r.fecha)}${origen(x.r) ? ` · ${esc(origen(x.r))}` : ''}</span>
             ${x.e.count >= 2 ? `<span class="badge gold">×${x.e.count}</span>` : `<span class="badge ok">${I('check')}</span>`}</div>`;
         }).join('')}</div>` : `<div class="empty">${I('target')}<strong>Aún sin aciertos</strong><p>¡Ya caerá!</p></div>`}
       </div>
@@ -527,9 +527,8 @@ function formatosAyuda() {
 // ================================================================ Vista: AJUSTES
 function renderAjustes() {
   const paises = [...new Set(state.sorteos.map((s) => s.pais))];
-  const nombre = pref.get('nombre') || '';
   return `
-    <div class="page-head"><div><h1>Ajustes</h1><p>Sorteos, tu nombre y el PIN del grupo.</p></div></div>
+    <div class="page-head"><div><h1>Ajustes</h1><p>Sorteos, carga automática y el PIN del grupo.</p></div></div>
     <div class="settings">
       <div class="card">
         <div class="row" style="justify-content:space-between;margin-bottom:4px"><h3>Sorteos</h3>
@@ -549,14 +548,6 @@ function renderAjustes() {
         }).join('') || '<div class="empty">No hay sorteos.</div>'}
       </div>
       <div style="display:grid;gap:14px">
-        <div class="card">
-          <h3>Tu nombre</h3>
-          <p class="sub">Aparece como "Registrado por" cuando guardas un resultado. Se guarda solo en este equipo.</p>
-          <form class="row" data-form="nombre" style="flex-wrap:nowrap">
-            <input class="input" id="nombreIn" maxlength="40" placeholder="Ej. Carlos" value="${esc(nombre)}" autocomplete="nickname">
-            <button class="btn btn-primary">Guardar</button>
-          </form>
-        </div>
         <div class="card">
           <h3>PIN del grupo</h3>
           <p class="sub">Cualquiera con el enlace puede ver. Para registrar o cambiar datos se pide el PIN.</p>
@@ -770,22 +761,6 @@ async function conPin(fn) {
   return CANCEL;
 }
 
-function modalNombre() {
-  const m = modal(`<form class="modal-form">
-    <div class="modal-icon">${I('trophy')}</div>
-    <h3>¿Cómo te llamas?</h3>
-    <p class="muted">Aparece como "Registrado por" en los resultados que guardes.</p>
-    <input class="input input-lg" id="nomIn" maxlength="40" value="${esc(pref.get('nombre') || '')}" placeholder="Tu nombre" autocomplete="nickname" style="letter-spacing:0">
-    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary">Guardar</button></div>
-  </form>`);
-  $('form', m.el).addEventListener('submit', (e) => {
-    e.preventDefault();
-    const v = $('#nomIn', m.el).value.trim();
-    if (v) pref.set('nombre', v); else pref.del('nombre');
-    m.cerrar(); render();
-  });
-}
-
 const COLORES = ['#38bdf8', '#f43f5e', '#34d399', '#a78bfa', '#fb923c', '#facc15', '#f472b6', '#2dd4bf'];
 function modalSorteo(s) {
   const nuevo = !s;
@@ -914,7 +889,7 @@ async function guardarResultado(form) {
   if (!numero) { toast('Escribe un número del 00 al 99', 'error'); $('#numInput', form).focus(); return; }
   const btn = $('button[type=submit]', form); btn.disabled = true;
   try {
-    const r = await conPin((pin) => store.guardarResultado(pin, { sorteo_id: sorteoId, fecha: state.fecha, numero, autor: pref.get('nombre') }));
+    const r = await conPin((pin) => store.guardarResultado(pin, { sorteo_id: sorteoId, fecha: state.fecha, numero, autor: null }));
     if (r === CANCEL) { btn.disabled = false; return; }
     state.editando = false;
     await recargar();
@@ -972,7 +947,6 @@ const ACCIONES = {
   verJal: (b) => { state.jalBuscar = b.dataset.n; irVista('jaladeras'); },
   importar: () => { const f = $('#fileIn'); f.value = ''; f.click(); },
   editJal: (b) => modalJaladera(b.dataset.n),
-  nombre: () => modalNombre(),
   nuevoSorteo: () => modalSorteo(null),
   editarSorteo: (b) => modalSorteo(sorteoPorId(b.dataset.id)),
   borrarSorteo: async (b) => {
@@ -994,11 +968,6 @@ const ACCIONES = {
 
 const FORMS = {
   resultado: guardarResultado,
-  nombre: (f) => {
-    const v = $('#nombreIn', f).value.trim();
-    if (v) pref.set('nombre', v); else pref.del('nombre');
-    toast(v ? `¡Hola, ${v}!` : 'Nombre borrado', 'ok'); render();
-  },
 };
 
 // ================================================================ Eventos
@@ -1064,6 +1033,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 // ================================================================ Inicio
 (async function iniciar() {
+  pref.del('nombre'); // ya no se usa
   render();
   try {
     store = await crearStore();
