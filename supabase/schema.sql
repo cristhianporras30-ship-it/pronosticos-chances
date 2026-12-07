@@ -204,3 +204,32 @@ insert into public.sorteos (pais, hora, color) values
   ('Costa Rica', '12:55', '#f43f5e'),
   ('Costa Rica', '16:30', '#f43f5e'),
   ('Costa Rica', '19:30', '#f43f5e');
+
+-- ---------- Carga automática de resultados ----------
+-- Bitácora de la Edge Function sync-resultados (supabase/functions/sync-resultados)
+create table if not exists public.sync_log (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  insertados int not null default 0,
+  detalle jsonb not null default '{}'::jsonb,
+  errores jsonb not null default '[]'::jsonb
+);
+create index if not exists sync_log_created_idx on public.sync_log (created_at desc);
+alter table public.sync_log enable row level security;
+create policy "lectura publica sync_log" on public.sync_log for select to anon, authenticated using (true);
+
+-- Programación: cada 10 min de 11:00 a 22:59 hora CR/NI (UTC-6) = 17:00–04:59 UTC
+create extension if not exists pg_net;
+create extension if not exists pg_cron;
+select cron.schedule(
+  'sync-resultados',
+  '*/10 17-23,0-4 * * *',
+  $$ select net.http_post(
+       url := 'https://<PROYECTO>.supabase.co/functions/v1/sync-resultados',
+       headers := '{"Content-Type":"application/json","apikey":"<PUBLISHABLE_KEY>"}'::jsonb,
+       body := '{}'::jsonb,
+       timeout_milliseconds := 60000
+     ); $$
+);
+select cron.schedule('limpiar-cron-historial', '15 10 * * *',
+  $$ delete from cron.job_run_details where end_time < now() - interval '7 days'; $$);

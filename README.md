@@ -22,6 +22,24 @@ App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o 
 
 Todos ven lo mismo y en vivo: los datos están en Supabase.
 
+## Carga automática de resultados
+
+Cada 10 minutos (de 11 AM a 11 PM, hora de CR/NI) el servidor busca los resultados y los guarda solos, con el autor `Auto · <fuente>`:
+
+| País | Fuentes |
+|---|---|
+| Costa Rica · Nuevos Tiempos | JPS (oficial) y loteriaypiramides.com |
+| Nicaragua · Loto Diaria | loteriaypiramides.com y yelu.com.ni |
+
+- Si dos fuentes coinciden se guarda al momento; con una sola fuente espera 20 min después del sorteo.
+- Si las fuentes no coinciden **no guarda nada** y lo avisa en **Ajustes → Carga automática**.
+- **Nunca reemplaza** un resultado que alguien registró a mano; si no coincide con la página, solo lo avisa.
+- En Ajustes se ve la última revisión y hay un botón **Buscar ahora**. La app también pide una revisión si un sorteo ya pasó hace 15 min y no tiene número.
+- Funciona solo para los sorteos cuyo país se llame `Nicaragua` o `Costa Rica`. Otros sorteos se registran a mano.
+
+Piezas: Edge Function `supabase/functions/sync-resultados` (lectores en `parsers.js`), tabla `sync_log` y un job de `pg_cron` (ver final de `supabase/schema.sql`).
+Si alguna página cambia su diseño, la revisión dejará de encontrar números (se verá en Ajustes) y basta con ajustar su lector en `parsers.js`.
+
 ## Importar la lista de jaladeras (Excel)
 
 Pestaña **Jaladeras → Importar Excel** (.xlsx, .xls o .csv). Se detecta el formato automáticamente:
@@ -44,7 +62,8 @@ js/logic.js         Lógica del pronóstico (sin dependencias)
 js/store.js         Datos: Supabase o modo local
 js/excel.js         Lector de Excel
 js/config.js        URL y llave pública de Supabase
-supabase/schema.sql Esquema de la base de datos (tablas, RLS y funciones con PIN)
+supabase/schema.sql Esquema de la base de datos (tablas, RLS, funciones con PIN y cron)
+supabase/functions/ Edge Function de carga automática
 ```
 
 Sin build: son archivos estáticos. Las librerías (supabase-js, SheetJS, canvas-confetti) se cargan desde CDN.

@@ -16,6 +16,7 @@ const P = {
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -58,6 +59,7 @@ const state = {
   jalBuscar: '',
   cargando: true, error: null,
   tienePin: null,
+  sync: null, sincronizando: false,
 };
 let store;
 const view = $('#view');
@@ -65,7 +67,8 @@ const view = $('#view');
 // ================================================================ Datos
 async function recargar() {
   try {
-    const d = await store.cargarTodo();
+    const [d, sync] = await Promise.all([store.cargarTodo(), store.ultimaSync().catch(() => state.sync)]);
+    state.sync = sync;
     state.sorteos = d.sorteos;
     state.resultados = d.resultados;
     state.jal = d.jal;
@@ -562,6 +565,7 @@ function renderAjustes() {
             ${pref.get('pin') ? `<button class="btn btn-ghost" data-act="olvidarPin">Olvidar PIN en este equipo</button>` : ''}
           </div>
         </div>
+        ${store.modo === 'supabase' ? renderCardSync() : ''}
         <div class="card">
           <h3>Datos</h3>
           <div class="info-list">
@@ -573,6 +577,75 @@ function renderAjustes() {
         </div>
       </div>
     </div>`;
+}
+
+// ---- Carga automática
+const esPaisAuto = (p) => ['costa rica', 'nicaragua'].includes(p.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase());
+function haceCuanto(iso) {
+  const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (min < 1) return 'hace un momento';
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `hace ${h} h ${min % 60 ? `${min % 60} min` : ''}`.trim();
+  return `el ${L.fmtFecha(iso.slice(0, 10))}`;
+}
+const refSorteo = (x) => `${esc(x.pais)} ${L.fmtHora(x.hora)} · ${L.fmtFecha(x.fecha)}`;
+
+function renderCardSync() {
+  const u = state.sync;
+  const d = u?.detalle || {};
+  const fuentes = Object.entries(d.fuentes || {});
+  const avisos = [
+    ...(d.diferencias || []).map((x) => `${refSorteo(x)}: registrado <b>${esc(x.registrado)}</b>, la página dice <b>${esc(x.fuente)}</b>`),
+    ...(d.conflictos || []).map((x) => `${refSorteo(x)}: las páginas no coinciden (${Object.entries(x.votos || {}).map(([f, n]) => `${esc(f)} ${esc(n)}`).join(', ')}). Regístralo a mano.`),
+    ...(u?.errores || []).map((e) => esc(e)),
+  ];
+  return `<div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:4px">
+      <h3><span class="pulse-dot"></span>Carga automática</h3>
+      <button class="btn btn-sm" data-act="sincronizar" ${state.sincronizando ? 'disabled' : ''}>${I('refresh', state.sincronizando ? 'spin' : '')} ${state.sincronizando ? 'Buscando…' : 'Buscar ahora'}</button>
+    </div>
+    <p class="sub">Cada 10 minutos (de 11 AM a 11 PM) se buscan los resultados de Nicaragua y Costa Rica y se guardan solos. Nunca reemplaza lo que alguien registró a mano.</p>
+    <div class="info-list">
+      ${u ? `<span>Última revisión: <b>${haceCuanto(u.created_at)}</b></span>
+        ${d.insertados?.length ? `<span>Encontró: <b>${d.insertados.map((x) => `${esc(x.pais)} ${L.fmtHora(x.hora)} → ${esc(x.numero)}`).join(' · ')}</b></span>` : ''}
+        ${d.esperando?.length ? `<span>Esperando publicación: <b>${d.esperando.length}</b> sorteo${d.esperando.length > 1 ? 's' : ''}</span>` : ''}
+        ${fuentes.length ? `<span class="src-list">${fuentes.map(([f, e]) => `<i class="${e.startsWith('ok') ? 'ok' : 'off'}" data-tip="${esc(e.startsWith('ok') ? 'Respondió' : 'No respondió: ' + e)}">${esc(f)}</i>`).join('')}</span>` : ''}`
+      : '<span>Aún no hay revisiones.</span>'}
+    </div>
+    ${avisos.length ? `<div class="sync-warn">${I('alert')}<div>${avisos.map((a) => `<p>${a}</p>`).join('')}</div></div>` : ''}
+  </div>`;
+}
+
+async function sincronizar({ silencioso = false } = {}) {
+  if (state.sincronizando || store?.modo !== 'supabase') return;
+  state.sincronizando = true;
+  if (!silencioso && state.view === 'ajustes') render();
+  try {
+    const r = await store.sincronizar();
+    const n = r.insertados ?? r.ultima?.insertados ?? 0;
+    if (!silencioso) {
+      if (r.reciente) toast('Se acaba de revisar; intenta de nuevo en un minuto', 'info');
+      else if (r.pendientes === 0) toast('Todo al día: no falta ningún resultado', 'ok');
+      else if (n) toast(`Se cargaron ${n} resultado${n > 1 ? 's' : ''}`, 'ok');
+      else toast('Todavía no publican los resultados pendientes', 'info');
+    }
+    await recargar();
+  } catch (e) { if (!silencioso) toast(e.message, 'error'); }
+  state.sincronizando = false;
+  if (state.view === 'ajustes') render();
+}
+
+// Respaldo del cron: si un sorteo ya debió salir hace 15+ min y no está, pedir una revisión (máx. cada 5 min)
+let ultimoAuto = 0;
+function autoSincronizar() {
+  if (store?.modo !== 'supabase' || Date.now() - ultimoAuto < 5 * 60000) return;
+  const hoy = L.hoyISO();
+  const falta = activos().some((s) => esPaisAuto(s.pais) && !resDe(hoy, s.id)
+    && L.minutosPara(hoy, s.hora) <= -15 && L.minutosPara(hoy, s.hora) > -180);
+  if (!falta) return;
+  ultimoAuto = Date.now();
+  sincronizar({ silencioso: true });
 }
 
 // ================================================================ Modales
@@ -915,6 +988,7 @@ const ACCIONES = {
     render();
   },
   olvidarPin: () => { pref.del('pin'); toast('PIN olvidado en este equipo', 'ok'); render(); },
+  sincronizar: () => sincronizar(),
 };
 
 const FORMS = {
@@ -982,7 +1056,8 @@ setInterval(() => {
   if (hoy !== diaActual) { if (state.fecha === diaActual) { state.fecha = hoy; state.selId = null; } diaActual = hoy; }
   const ae = document.activeElement;
   const escribiendo = ae && /INPUT|TEXTAREA/.test(ae.tagName) && view.contains(ae);
-  if (state.view === 'hoy' && !modalAbierto() && !escribiendo) render();
+  if ((state.view === 'hoy' || state.view === 'ajustes') && !modalAbierto() && !escribiendo) render();
+  autoSincronizar();
 }, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && store) recargar(); });
 
@@ -1002,4 +1077,5 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   store.tienePin().then((v) => { state.tienePin = v; }).catch(() => {});
   await recargar();
   store.suscribir(recargar);
+  autoSincronizar();
 })();

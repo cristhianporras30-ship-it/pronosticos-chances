@@ -77,6 +77,24 @@ class SupaStore {
   importarJaladeras(pin, datos) { return this._rpc('importar_jaladeras', { p_pin: pin, p_datos: datos }); }
   guardarJaladera(pin, numero, lista) { return this._rpc('guardar_jaladera', { p_pin: pin, p_numero: numero, p_lista: lista }); }
 
+  /** Última revisión automática de resultados (o null). */
+  async ultimaSync() {
+    const { data, error } = await this.sb.from('sync_log').select('*').order('created_at', { ascending: false }).limit(1);
+    if (error) throw this._err(error);
+    return data[0] || null;
+  }
+  /** Pide al servidor buscar resultados nuevos en las páginas oficiales. */
+  async sincronizar() {
+    const r = await fetch(`${CONFIG.supabaseUrl}/functions/v1/sync-resultados`, {
+      method: 'POST',
+      headers: { apikey: CONFIG.supabaseKey, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || `No se pudo revisar (HTTP ${r.status})`);
+    return j;
+  }
+
   suscribir(cb) {
     let t;
     const aviso = () => { clearTimeout(t); t = setTimeout(cb, 250); };
@@ -142,6 +160,8 @@ class LocalStore {
   }
   async importarJaladeras(pin, datos) { this._pin(pin); this.d.jal = datos; this._save(); return Object.keys(datos).length; }
   async guardarJaladera(pin, numero, lista) { this._pin(pin); this.d.jal[numero] = lista; this._save(); }
+  async ultimaSync() { return null; }
+  async sincronizar() { throw new Error('La carga automática solo funciona en modo nube'); }
   suscribir(cb) {
     const h = (e) => { if (e.key === LS_KEY) { try { this.d = JSON.parse(e.newValue); } catch { /* */ } cb(); } };
     addEventListener('storage', h);
