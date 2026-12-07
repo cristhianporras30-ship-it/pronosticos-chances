@@ -296,3 +296,86 @@ select cron.schedule(
 );
 select cron.schedule('limpiar-cron-historial', '15 10 * * *',
   $$ delete from cron.job_run_details where end_time < now() - interval '7 days'; $$);
+
+-- ============================================================ Gordo Navideño
+-- Premio mayor del Gordo Navideño (JPS, Lotería Nacional) por año
+create table if not exists public.gordo_historico (
+  anio    int primary key,
+  fecha   date,
+  numero  text not null check (numero ~ '^[0-9]{2}$'),
+  serie   text check (serie ~ '^[0-9]{3}$'),
+  fuente  text not null
+);
+-- Veces que cada número ha sido premio mayor (1960 en adelante)
+create table if not exists public.gordo_frecuencia (
+  numero text primary key check (numero ~ '^[0-9]{2}$'),
+  veces  int not null default 0,
+  desde  int not null default 1960,
+  hasta  int not null
+);
+-- Opiniones generadas por IA (las escribe la Edge Function gordo-ia; se guardan las últimas 50)
+create table if not exists public.gordo_ia (
+  id         bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  proveedor  text not null,
+  modelo     text,
+  numero     text check (numero ~ '^[0-9]{2}$'),
+  serie      text check (serie ~ '^[0-9]{3}$'),
+  texto      text not null
+);
+create index if not exists gordo_ia_created_idx on public.gordo_ia (created_at desc);
+
+alter table public.gordo_historico  enable row level security;
+alter table public.gordo_frecuencia enable row level security;
+alter table public.gordo_ia         enable row level security;
+create policy "lectura publica gordo_historico"  on public.gordo_historico  for select to anon, authenticated using (true);
+create policy "lectura publica gordo_frecuencia" on public.gordo_frecuencia for select to anon, authenticated using (true);
+create policy "lectura publica gordo_ia"         on public.gordo_ia         for select to anon, authenticated using (true);
+
+insert into public.gordo_historico (anio, fecha, numero, serie, fuente) values
+ (1960, '1960-12-18', '30', '504', 'La Nación'),
+ (1963, null, '62', null, 'La Nación'), (1964, null, '15', null, 'La Nación · Telediario'),
+ (1968, null, '30', null, 'La Nación · Telediario'), (1969, null, '03', null, 'La Nación'),
+ (1970, null, '94', null, 'La Nación'), (1973, null, '33', null, 'La Nación'),
+ (1975, null, '19', null, 'La Nación · Telediario'), (1978, null, '50', null, 'La Nación'),
+ (1983, null, '15', null, 'La Nación · Telediario'), (1985, null, '30', null, 'La Nación · Telediario'),
+ (1986, null, '40', null, 'La Nación'), (1987, null, '94', null, 'La Nación'),
+ (1991, null, '50', null, 'La Nación'), (1992, null, '25', null, 'La Nación'),
+ (1999, null, '06', null, 'La Nación'), (2002, null, '33', null, 'La Nación'),
+ (2004, null, '62', null, 'La Nación'), (2005, null, '03', null, 'La Nación'),
+ (2006, null, '40', null, 'La Nación'),
+ (2008, null, '66', '299', 'Telediario · Teletica'),
+ (2009, null, '90', '892', 'Telediario'),
+ (2010, null, '41', '744', 'Telediario · Teletica'),
+ (2011, null, '25', '186', 'Telediario · El Observador'),
+ (2012, null, '70', '726', 'Telediario · El Observador'),
+ (2013, null, '67', '615', 'Telediario · El Observador'),
+ (2014, null, '29', '508', 'Telediario · El Observador'),
+ (2015, null, '63', '139', 'Telediario · El Observador'),
+ (2016, null, '93', '938', 'Telediario · El Observador'),
+ (2017, null, '06', '489', 'Telediario · El Observador'),
+ (2018, null, '19', '198', 'Telediario · El Observador'),
+ (2019, null, '15', '589', 'Telediario · El Observador · La Nación'),
+ (2020, null, '66', '305', 'Telediario · El Observador · Teletica'),
+ (2021, null, '19', '613', 'Telediario · Diario Extra'),
+ (2022, null, '00', '773', 'Telediario · Diario Extra'),
+ (2023, null, '94', '210', 'Telediario · Diario Extra'),
+ (2024, null, '43', '975', 'Telediario · Diario Extra'),
+ (2025, '2025-12-14', '78', '714', 'Teletica · La Teja · El Observador')
+on conflict (anio) do nothing;
+
+-- Frecuencias 1960–2025: La Nación (dic-2025) da los números que nunca salieron de 1960 a 2024
+-- y los que salieron 2 y 3 veces; el resto salió 1 vez. 2025 (78) se suma aparte.
+insert into public.gordo_frecuencia (numero, veces, desde, hasta)
+select lpad(n::text, 2, '0'),
+  case
+    when n in (15,19,30,94) then 3
+    when n in (3,6,25,33,40,50,62,66) then 2
+    when n in (1,2,5,10,11,12,13,14,18,21,22,23,24,26,27,32,34,35,36,38,42,46,47,48,49,53,55,56,57,58,60,64,68,69,
+               71,73,76,77,79,80,81,84,85,86,87,88,95,97,98,99) then 0
+    else 1
+  end, 1960, 2025
+from generate_series(0, 99) n
+on conflict (numero) do nothing;
+-- Cada diciembre: sumar el nuevo número (update gordo_frecuencia set veces = veces + 1 ...; update ... set hasta = <año>)
+-- e insertar la fila en gordo_historico.

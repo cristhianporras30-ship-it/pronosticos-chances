@@ -108,6 +108,29 @@ class SupaStore {
     return j;
   }
 
+  /** Datos del Gordo Navideño: frecuencias, historial y la última opinión de la IA. */
+  async cargarGordo() {
+    const [f, h, ia] = await Promise.all([
+      this.sb.from('gordo_frecuencia').select('*').order('numero'),
+      this.sb.from('gordo_historico').select('anio,fecha,numero,serie').order('anio', { ascending: false }),
+      this.sb.from('gordo_ia').select('*').order('created_at', { ascending: false }).limit(1),
+    ]);
+    const e = f.error || h.error || ia.error;
+    if (e) throw this._err(e);
+    return { frec: f.data, hist: h.data, ia: ia.data[0] || null };
+  }
+  /** Pide a la IA (Edge Function gordo-ia) su opinión; con nueva=true pide una nueva (máx. 1 cada 10 min). */
+  async opinionIA(nueva = false) {
+    const r = await fetch(`${CONFIG.supabaseUrl}/functions/v1/gordo-ia${nueva ? '?nueva=1' : ''}`, {
+      method: 'POST',
+      headers: { apikey: CONFIG.supabaseKey, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || `La IA no respondió (HTTP ${r.status})`);
+    return j;
+  }
+
   suscribir(cb) {
     let t;
     const aviso = () => { clearTimeout(t); t = setTimeout(cb, 250); };
@@ -175,6 +198,8 @@ class LocalStore {
   async guardarJaladera(pin, numero, lista) { this._pin(pin); this.d.jal[numero] = lista; this._save(); }
   async ultimaSync() { return null; }
   async sincronizar() { throw new Error('La carga automática solo funciona en modo nube'); }
+  async cargarGordo() { throw new Error('El Gordo Navideño solo está disponible en modo nube'); }
+  async opinionIA() { throw new Error('La IA solo está disponible en modo nube'); }
   suscribir(cb) {
     const h = (e) => { if (e.key === LS_KEY) { try { this.d = JSON.parse(e.newValue); } catch { /* */ } cb(); } };
     addEventListener('storage', h);

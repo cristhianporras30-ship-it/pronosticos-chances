@@ -40,6 +40,19 @@ Cada 10 minutos (de 11 AM a 11 PM, hora de CR/NI) el servidor busca los resultad
 Piezas: Edge Function `supabase/functions/sync-resultados` (lectores en `parsers.js`), tabla `sync_log` y un job de `pg_cron` (ver final de `supabase/schema.sql`).
 Si alguna página cambia su diseño, la revisión dejará de encontrar números (se verá en Ajustes) y basta con ajustar su lector en `parsers.js`.
 
+## 🎁 Gordo Navideño
+
+Pestaña **Gordo**: predicción estadística del premio mayor del Gordo Navideño de la JPS (este año: domingo 20 de diciembre, 7:30 p. m.).
+
+- **Datos:** 66 premios mayores desde 1960 (frecuencia de cada número 00–99) y el número y la serie por año cuando hay al menos dos fuentes que coinciden (tablas `gordo_historico` y `gordo_frecuencia`).
+- **Modelo:** bayesiano (Dirichlet con prior uniforme): `(1 + premios) / (100 + 66)`, combinado con la terminación y la decena. El número con mayor probabilidad es el *pick del estadístico*; la serie toma el dígito más frecuente por posición.
+- **Pruebas:** chi-cuadrado de terminaciones y decenas y comparación con Poisson. Resultado: el sorteo se comporta como azar puro (cada número tiene 1 en 100; con serie, 1 en 100 000). La app lo dice claramente.
+- **Quiniela del grupo:** 6 combinaciones (el pick + 5 sorteadas con el modelo, siempre las mismas en el año).
+- **La IA opina:** la Edge Function `supabase/functions/gordo-ia` manda las estadísticas a una IA gratuita ([Pollinations](https://pollinations.ai), sin llave) y guarda su número, serie y razonamiento en `gordo_ia`. Máximo una opinión nueva cada 10 min para todos.
+  Opcional: con una llave gratis de Google AI Studio se puede usar Gemini primero: Supabase → Edge Functions → Secrets → `GEMINI_API_KEY`.
+- El cálculo está en `js/gordo.js` (la función usa una copia: `supabase/functions/gordo-ia/gordo.js`; si cambias uno, copia el otro).
+- **Cada año:** después del sorteo, agregar el resultado en `gordo_historico`, sumar 1 en `gordo_frecuencia` y cambiar `GORDO_2026` en `js/gordo.js` (ver final de `supabase/schema.sql`).
+
 ## Importar la lista de jaladeras (Excel)
 
 Pestaña **Jaladeras → Importar Excel** (.xlsx, .xls o .csv). Se detecta el formato automáticamente:
@@ -59,11 +72,12 @@ index.html          Página
 css/styles.css      Estilos
 js/app.js           Pantallas e interacción
 js/logic.js         Lógica del pronóstico (sin dependencias)
+js/gordo.js         Estadística y predicción del Gordo Navideño (sin dependencias)
 js/store.js         Datos: Supabase o modo local
 js/excel.js         Lector de Excel
 js/config.js        URL y llave pública de Supabase
 supabase/schema.sql Esquema de la base de datos (tablas, RLS, funciones con PIN y cron)
-supabase/functions/ Edge Function de carga automática
+supabase/functions/ Edge Functions: carga automática (sync-resultados) e IA del Gordo (gordo-ia)
 ```
 
 Sin build: son archivos estáticos. Las librerías (supabase-js, SheetJS, canvas-confetti) se cargan desde CDN.

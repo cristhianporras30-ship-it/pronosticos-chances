@@ -1,6 +1,7 @@
 import { crearStore, PinError } from './store.js';
 import * as L from './logic.js';
 import { leerArchivoJaladeras } from './excel.js';
+import { analizarGordo, GORDO_2026 } from './gordo.js';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -43,7 +44,7 @@ const pref = {
 };
 
 // ================================================================ Estado
-const VISTAS = ['hoy', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
+const VISTAS = ['hoy', 'gordo', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
 const vistaHash = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'hoy'; };
 
 const state = {
@@ -60,6 +61,7 @@ const state = {
   cargando: true, error: null,
   tienePin: null,
   sync: null, sincronizando: false,
+  gordo: null, gordoA: null, gordoErr: null, gordoCargando: false, iaPensando: false,
 };
 let store;
 const view = $('#view');
@@ -100,7 +102,7 @@ function render() {
   let html;
   if (state.cargando) html = renderCargando();
   else if (state.error) html = renderError();
-  else html = { hoy: renderHoy, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
+  else html = { hoy: renderHoy, gordo: renderGordo, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
   view.innerHTML = html;
 
   if (keep) {
@@ -476,6 +478,191 @@ function renderStats() {
         }).join('')}</div>` : `<div class="empty">${I('target')}<strong>Aún sin aciertos</strong><p>¡Ya caerá!</p></div>`}
       </div>
     </div>`;
+}
+
+// ================================================================ Vista: GORDO NAVIDEÑO
+const GORDO_MS = Date.parse(`${GORDO_2026.fecha}T${GORDO_2026.hora}:00-06:00`);
+const pct = (x, d = 2) => `${(x * 100).toFixed(d).replace('.', ',')}%`;
+const dec2 = (x) => x.toFixed(2).replace('.', ',');
+
+async function cargarGordo(forzar = false) {
+  if (!store || state.gordoCargando || (state.gordoA && !forzar)) return;
+  state.gordoCargando = true; state.gordoErr = null;
+  if (state.view === 'gordo') render();
+  try {
+    const d = await store.cargarGordo();
+    state.gordo = d;
+    state.gordoA = analizarGordo(d.frec, d.hist);
+  } catch (e) { state.gordoErr = e.message || 'No se pudo cargar'; }
+  state.gordoCargando = false;
+  if (state.view === 'gordo') render();
+  if (state.gordo && !state.gordo.ia) pedirOpinion(false, true);
+}
+
+async function pedirOpinion(nueva, silencioso = false) {
+  if (state.iaPensando || !state.gordo) return;
+  state.iaPensando = true;
+  if (state.view === 'gordo') render();
+  try {
+    const j = await store.opinionIA(nueva);
+    if (j.opinion) state.gordo.ia = j.opinion;
+    if (nueva && j.reciente) toast(`La IA opinó hace poco. Podrás pedirle otra en ${j.espera_min} min`, 'info');
+    else if (j.nueva && !silencioso) toast(`La IA ahora dice ${j.opinion.numero} serie ${j.opinion.serie}`, 'ok');
+  } catch (e) { if (!silencioso) toast(e.message, 'error'); }
+  state.iaPensando = false;
+  if (state.view === 'gordo') render();
+}
+
+function htmlCuenta() {
+  const ms = GORDO_MS - Date.now();
+  if (ms <= 0) return `<div class="cd-done">${I('trophy')} ¡Ya se jugó! Revisa el resultado oficial en la JPS.</div>`;
+  const d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4);
+  const u = (v, t) => `<div class="cd-u"><b>${String(v).padStart(2, '0')}</b><span>${t}</span></div>`;
+  return u(d, d === 1 ? 'día' : 'días') + u(h, 'horas') + u(m, 'min');
+}
+
+/** Columnas de 0 a 9 con la línea de lo esperado por azar. */
+function columnas(valores, esperado, rotulo) {
+  const max = Math.max(...valores, esperado) * 1.15;
+  return `<div class="cols" role="img" aria-label="${esc(rotulo)}">
+    <div class="cols-ref" style="--f:${esperado / max}"></div>
+    ${valores.map((v, d) => `<div class="col" data-tip="<b>${rotulo} ${d}</b><br>${v} premios · esperado ${dec2(esperado)}">
+      <span class="col-v">${v}</span><div class="col-bar" style="height:${(v / max) * 100}%"></div><span class="col-l">${d}</span></div>`).join('')}
+  </div>
+  <div class="legend"><span><i class="ref-sw"></i>Esperado si fuera azar puro: ${dec2(esperado)} por dígito</span></div>`;
+}
+
+function renderGordo() {
+  const head = `<div class="page-head"><div><h1>Gordo Navideño ${GORDO_2026.anio}</h1>
+    <p>Predicción estadística, la opinión de una IA y la historia del premio mayor.</p></div></div>`;
+  if (state.gordoErr) {
+    return head + `<div class="empty">${I('alert')}<strong>No se pudo cargar el Gordo</strong><p>${esc(state.gordoErr)}</p>
+      ${store?.modo === 'local' ? '' : '<button class="btn btn-primary" data-act="gordoRecargar">Reintentar</button>'}</div>`;
+  }
+  const a = state.gordoA;
+  if (!a) return `<div class="loading"><div class="balls">${ball('3', 'md', 'gold')}${ball('0', 'md', 'gold')}${ball('?', 'md', 'gold')}</div><p>Calculando probabilidades…</p></div>`;
+  const p = a.prediccion;
+  const ia = state.gordo.ia;
+  const anios = (n) => a.historico.filter((h) => h.numero === n).map((h) => h.anio).sort((x, y) => x - y);
+
+  // Mapa de calor 00–99 (secuencial dorado: 0, 1, 2, 3 premios)
+  const maxV = Math.max(...a.veces);
+  const nivel = (c) => (c ? Math.round(22 + (c / maxV) * 78) : 0);
+  const heat = a.veces.map((c, i) => {
+    const n = L.pad2(i), ys = anios(n);
+    const marca = n === p.numero ? ' pick' : ia && n === ia.numero ? ' pick-ia' : '';
+    return `<span class="heat-cell gold-heat${nivel(c) > 55 ? ' dark' : c ? ' on' : ''}${marca}" style="--p:${nivel(c)}%"
+      data-tip="<b>${n}</b> · ${c ? `${c} ${c === 1 ? 'premio' : 'premios'}` : 'nunca ha salido'}${ys.length ? `<br>Años: ${ys.join(', ')}` : c ? '<br>Año sin dato confiable' : ''}<br>Modelo: ${pct(a.pModelo[i])}">${n}</span>`;
+  }).join('');
+
+  const tTerm = a.pruebaTerm, tDec = a.pruebaDec;
+  const azar = tTerm.p > 0.05 && tDec.p > 0.05;
+  const filaQ = (q, etiqueta) => `<div class="rank-item">${ball(q.numero, 'sm', 'gold')}
+    <span class="info"><b>${q.numero}</b> · serie <b class="mono">${q.serie}</b><br>${etiqueta}</span><span class="badge gold">${pct(q.p)}</span></div>`;
+
+  return `
+  <section class="gordo-hero">
+    <div class="gh-info">
+      <span class="eyebrow gold">${I('trophy')} Sorteo extraordinario · JPS</span>
+      <h1>Gordo Navideño <span>${GORDO_2026.anio}</span></h1>
+      <p class="gh-fecha">${I('cal')} Domingo 20 de diciembre · 7:30 p. m.</p>
+      <div class="countdown" id="gordoCuenta" aria-live="off">${htmlCuenta()}</div>
+      <p class="gh-nota">${a.N} premios mayores analizados (${a.desde}–${a.hasta}).</p>
+    </div>
+    <div class="gh-pick">
+      <span class="eyebrow">Pick del estadístico</span>
+      ${ball(p.numero, 'xl', 'gold')}
+      <div class="serie-tag">Serie <b>${p.serie}</b></div>
+      <p>El modelo le da <b>${pct(p.pModelo)}</b> contra <b>1%</b> del azar puro.</p>
+    </div>
+  </section>
+
+  <div class="gordo-honest">${I('info')}<p><b>Siendo honestos:</b> cada número tiene <b>1 en 100</b> de salir y con la serie exacta <b>1 en 100 000</b>.
+    Los datos históricos no muestran ningún patrón (lo explicamos abajo). Esto es para jugar en grupo y divertirse; jueguen con medida.</p></div>
+
+  <div class="stats-grid">
+    <div class="card ia-card">
+      <div class="card-top"><h3>${I('spark')} La IA opina</h3>
+        <button class="btn btn-sm" data-act="gordoIA" ${state.iaPensando ? 'disabled' : ''}>${I('refresh', state.iaPensando ? 'spin' : '')} Nueva opinión</button></div>
+      <p class="sub">Una IA gratuita recibe las mismas estadísticas y razona su propio número.</p>
+      ${ia ? `<div class="ia-pick">${ball(ia.numero, 'lg', '', '--c:var(--violet)')}
+          <div><span class="eyebrow">Su número</span><strong>${esc(ia.numero)}</strong><div class="serie-tag violet">Serie <b>${esc(ia.serie)}</b></div></div></div>
+        <blockquote class="ia-texto${state.iaPensando ? ' dim' : ''}">${esc(ia.texto)}</blockquote>
+        <small class="faint">${esc(ia.proveedor)} · ${esc(ia.modelo)} · ${haceCuanto(ia.created_at)}</small>`
+      : state.iaPensando ? `<div class="empty">${I('spark', 'spin')}<strong>La IA está pensando…</strong><p>Puede tardar unos segundos.</p></div>`
+      : `<div class="empty">${I('spark')}<strong>Aún no hay opinión</strong><button class="btn btn-primary" data-act="gordoIA">Preguntarle a la IA</button></div>`}
+    </div>
+
+    <div class="card">
+      <h3>Quiniela del grupo</h3>
+      <p class="sub">Seis combinaciones para repartir: el pick y cinco sorteadas con el modelo (siempre las mismas este año).</p>
+      <div class="rank-list hit-list">
+        ${filaQ({ numero: p.numero, serie: p.serie, p: p.pModelo }, 'Pick del estadístico')}
+        ${a.quiniela.map((q, i) => filaQ(q, `Combinación ${i + 2}`)).join('')}
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Premios mayores por número</h3>
+      <p class="sub">Cuántas veces ganó cada número del 00 al 99 (${a.desde}–${a.hasta}). Toca o pasa el mouse para ver los años.</p>
+      <div class="heat">${heat}</div>
+      <div class="legend heat-legend">${[0, 1, 2, 3].filter((k) => k <= maxV).map((k) =>
+        `<span><i style="--p:${nivel(k)}%"></i>${k === 0 ? 'Nunca' : `${k} ${k === 1 ? 'vez' : 'veces'}`} <b>${a.veces.filter((c) => c === k).length}</b></span>`).join('')}
+        <span><i class="m-pick"></i>Pick</span>${ia ? '<span><i class="m-ia"></i>IA</span>' : ''}</div>
+    </div>
+
+    <div class="card">
+      <h3>¿Hay algún patrón?</h3>
+      <p class="sub">Pruebas estadísticas contra el azar puro (si p &gt; 0,05 no hay evidencia de favoritos).</p>
+      <div class="veredicto ${azar ? 'ok' : 'warn'}">${I(azar ? 'check' : 'alert')}<p><b>${azar ? 'Se comporta como azar puro.' : 'Hay una desviación, pero con pocos datos.'}</b>
+        Terminaciones: χ² = ${dec2(tTerm.chi2)}, p = ${dec2(tTerm.p)}. Decenas: χ² = ${dec2(tDec.chi2)}, p = ${dec2(tDec.p)}.</p></div>
+      <table class="tabla-poisson">
+        <thead><tr><th>Premios por número</th><th>Números (real)</th><th>Esperado por azar</th></tr></thead>
+        <tbody>${a.dispersion.map((x) => `<tr><td>${x.veces === 0 ? 'Nunca' : x.veces}</td><td><b>${x.observado}</b></td><td>${x.esperado.toFixed(1).replace('.', ',')}</td></tr>`).join('')}</tbody>
+      </table>
+      <p class="nota">Que ${a.calientes.join(', ')} hayan ganado ${maxV} veces es normal: con ${a.N} sorteos el azar ya espera unos
+        ${a.dispersion[maxV].esperado.toFixed(1).replace('.', ',')} números así. Pares ${a.pares} · impares ${a.N - a.pares} · bajos (00–49) ${a.bajos} · altos ${a.N - a.bajos}.</p>
+    </div>
+
+    <div class="card">
+      <h3>Terminaciones</h3>
+      <p class="sub">Premios según el último dígito del número.</p>
+      ${columnas(a.term, tTerm.esperado, 'Terminación')}
+    </div>
+    <div class="card">
+      <h3>Decenas</h3>
+      <p class="sub">Premios según el primer dígito (0 = del 00 al 09).</p>
+      ${columnas(a.dec, tDec.esperado, 'Decena')}
+    </div>
+
+    <div class="card">
+      <h3>Series ganadoras</h3>
+      <p class="sub">Dígito por posición en las ${a.series.length} series conocidas. La serie del pick toma el más frecuente de cada posición.</p>
+      <div class="serie-grid">${a.posiciones.map((c, pos) => {
+        const mx = Math.max(...c);
+        return `<div class="serie-row"><span class="lbl">${['Centena', 'Decena', 'Unidad'][pos]}</span>${c.map((v, d) =>
+          `<span class="heat-cell gold-heat${v === mx ? ' dark' : v ? ' on' : ''}" style="--p:${v ? Math.round(22 + (v / mx) * 78) : 0}%" data-tip="<b>${d}</b> en ${['centenas', 'decenas', 'unidades'][pos]}: ${v} ${v === 1 ? 'vez' : 'veces'}">${d}</span>`).join('')}</div>`;
+      }).join('')}</div>
+    </div>
+
+    <div class="card">
+      <h3>Historial del premio mayor</h3>
+      <p class="sub">Años con dato confirmado en dos o más fuentes. Otros años cuentan en las frecuencias.</p>
+      <div class="gordo-hist">${a.historico.map((h) => `<div class="gh-row"><span class="y">${h.anio}</span>${ball(h.numero, 'xs', 'gold')}<span class="s">${h.serie ? `serie <b>${h.serie}</b>` : '<i>—</i>'}</span></div>`).join('')}</div>
+    </div>
+  </div>
+
+  <div class="card metodo">
+    <h3>${I('info')} Cómo se calculó</h3>
+    <ul>
+      <li><b>Datos:</b> los ${a.N} premios mayores desde ${a.desde} (frecuencias publicadas por la prensa con datos de la JPS) y ${a.series.length} series confirmadas.</li>
+      <li><b>Modelo bayesiano:</b> cada número parte con la misma probabilidad y se ajusta con su historia: (1 + premios) / (100 + ${a.N}). Se combina con la terminación y la decena del número.</li>
+      <li><b>Pick:</b> el número con mayor probabilidad del modelo (${p.numero}). La diferencia con el 1% del azar es pequeña porque hay pocos datos.</li>
+      <li><b>Pruebas:</b> chi-cuadrado para terminaciones y decenas, y una comparación con la distribución de Poisson: si el sorteo es justo, así deberían verse los números.</li>
+      <li><b>IA:</b> modelo de lenguaje gratuito (Pollinations). Recibe solo estas estadísticas; no tiene información secreta.</li>
+    </ul>
+    <p class="faint">Fuentes: JPS, La Nación, Teletica, Telediario, El Observador, Diario Extra y La Teja.</p>
+  </div>`;
 }
 
 // ================================================================ Vista: JALADERAS
@@ -915,6 +1102,7 @@ function resaltar(n) {
 function irVista(v) {
   if (!VISTAS.includes(v)) return;
   state.view = v;
+  if (v === 'gordo') cargarGordo();
   if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
   render();
   scrollTo({ top: 0 });
@@ -964,6 +1152,8 @@ const ACCIONES = {
   },
   olvidarPin: () => { pref.del('pin'); toast('PIN olvidado en este equipo', 'ok'); render(); },
   sincronizar: () => sincronizar(),
+  gordoIA: () => pedirOpinion(true),
+  gordoRecargar: () => cargarGordo(true),
 };
 
 const FORMS = {
@@ -1027,6 +1217,7 @@ setInterval(() => {
   const ae = document.activeElement;
   const escribiendo = ae && /INPUT|TEXTAREA/.test(ae.tagName) && view.contains(ae);
   if ((state.view === 'hoy' || state.view === 'ajustes') && !modalAbierto() && !escribiendo) render();
+  const cd = $('#gordoCuenta'); if (cd) cd.innerHTML = htmlCuenta();
   autoSincronizar();
 }, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && store) recargar(); });
@@ -1048,5 +1239,6 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   store.tienePin().then((v) => { state.tienePin = v; }).catch(() => {});
   await recargar();
   store.suscribir(recargar);
+  if (state.view === 'gordo') cargarGordo();
   autoSincronizar();
 })();
