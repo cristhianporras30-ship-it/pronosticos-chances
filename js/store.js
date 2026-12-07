@@ -8,6 +8,12 @@ export class PinError extends Error {
   constructor(msg = 'PIN incorrecto', code = 'PIN') { super(msg); this.code = code; }
 }
 
+/** Mensaje cuando la base bloquea por demasiados intentos con PIN incorrecto. */
+export function textoBloqueo(min) {
+  const t = min >= 120 ? `${Math.round(min / 60)} horas` : min >= 60 ? '1 hora' : `${min} min`;
+  return `Demasiados intentos con PIN incorrecto. Espera ${t} y vuelve a intentar.`;
+}
+
 const uid = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 
@@ -28,6 +34,8 @@ class SupaStore {
 
   _err(error) {
     const m = error?.message || String(error);
+    const bloq = m.match(/BLOQUEADO:(\d+)/);
+    if (bloq) return new PinError(textoBloqueo(+bloq[1]), 'BLOQUEADO');
     if (m.includes('PIN_INCORRECTO')) return new PinError('PIN incorrecto', 'PIN');
     if (m.includes('SIN_PIN')) return new PinError('Primero configura el PIN del grupo', 'SIN_PIN');
     if (m.includes('PIN_INVALIDO')) return new Error('El PIN debe tener al menos 4 caracteres');
@@ -36,6 +44,11 @@ class SupaStore {
   async _rpc(fn, args) {
     const { data, error } = await this.sb.rpc(fn, args);
     if (error) throw this._err(error);
+    // Las funciones de escritura responden {ok, data} o {error}: el intento fallido queda registrado
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      if (data.error) throw this._err({ message: data.error });
+      if ('ok' in data) return data.data ?? null;
+    }
     return data;
   }
 

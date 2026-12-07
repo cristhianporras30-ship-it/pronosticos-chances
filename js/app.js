@@ -702,12 +702,13 @@ function modalPedirPin() {
       const v = $('#pinIn', m.el).value;
       const btn = $('#pinOk', m.el);
       btn.disabled = true; btn.textContent = 'Verificando…';
-      const ok = await store.verificarPin(v).catch(() => false);
+      let ok = false, msg = 'PIN incorrecto. Inténtalo de nuevo.';
+      try { ok = await store.verificarPin(v); } catch (ex) { msg = ex.code === 'BLOQUEADO' ? ex.message : 'No se pudo verificar. Revisa tu conexión.'; }
       if (ok) {
         pref.del('pin'); pref.set('pin', v, $('#pinRec', m.el).checked);
         pin = v; m.cerrar();
       } else {
-        $('#pinErr', m.el).textContent = 'PIN incorrecto. Inténtalo de nuevo.';
+        $('#pinErr', m.el).textContent = msg;
         btn.disabled = false; btn.textContent = 'Continuar';
         $('#pinIn', m.el).select();
       }
@@ -744,7 +745,7 @@ function modalPin(cambiar) {
         state.tienePin = true; ok = true; m.cerrar();
         toast(cambiar ? 'PIN cambiado' : 'PIN creado. ¡Compártelo con el grupo!', 'ok');
       } catch (ex) {
-        err.textContent = ex instanceof PinError ? 'El PIN actual no es correcto.' : ex.message;
+        err.textContent = ex instanceof PinError && ex.code === 'PIN' ? 'El PIN actual no es correcto.' : ex.message;
         btn.disabled = false;
       }
     });

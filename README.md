@@ -86,4 +86,7 @@ y abre http://localhost:5173. Con `?local` al final de la URL funciona sin Supab
 
 - La llave de `js/config.js` es la **publishable key** de Supabase: es pública por diseño.
 - La base solo permite **leer** desde la web. Escribir pasa por funciones que validan el PIN (guardado con hash bcrypt).
+- **Bloqueo por intentos fallidos:** 8 PIN incorrectos seguidos desde un mismo equipo lo bloquean 15 min; 60 fallos en 24 h entre todos bloquean a todos hasta que pase el plazo. Así no se puede adivinar el PIN probando combinaciones. Se usa la IP real que da Cloudflare (`cf-connecting-ip`), que no se puede falsificar.
+- Para desbloquear antes de tiempo: en Supabase → SQL Editor ejecuta `delete from privado.pin_fallos;`
+- Recomendado: un PIN de 6 o más caracteres y verificación en dos pasos (2FA) en GitHub y Supabase.
 - Si olvidan el PIN: en Supabase → SQL Editor ejecuta `delete from public.ajustes;` y el siguiente que guarde algo crea uno nuevo.

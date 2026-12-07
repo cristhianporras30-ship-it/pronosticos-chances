@@ -64,20 +64,68 @@ returns boolean language sql stable security definer set search_path = '' as $$
   );
 $$;
 
-create or replace function privado.exigir_pin(p_pin text)
-returns void language plpgsql security definer set search_path = '' as $$
+-- Intentos fallidos de PIN (para bloquear fuerza bruta)
+create table if not exists privado.pin_fallos (
+  id         bigint generated always as identity primary key,
+  ip         text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists pin_fallos_ip_idx on privado.pin_fallos (ip, created_at desc);
+create index if not exists pin_fallos_created_idx on privado.pin_fallos (created_at desc);
+revoke all on privado.pin_fallos from public, anon, authenticated;
+
+-- cf-connecting-ip lo pone Cloudflare y el cliente no puede falsificarlo (x-forwarded-for sí)
+create or replace function privado.ip_cliente()
+returns text language sql stable set search_path = '' as $$
+  select coalesce(
+    nullif(trim(current_setting('request.headers', true)::json ->> 'cf-connecting-ip'), ''),
+    nullif(trim(regexp_replace(coalesce(current_setting('request.headers', true)::json ->> 'x-forwarded-for', ''), '^.*,', '')), ''),
+    'desconocida');
+$$;
+
+-- Límites: 8 fallos seguidos desde un mismo equipo → 15 min de espera;
+--          60 fallos en 24 h entre todos → bloqueo general (protege contra cambiar de IP).
+-- Devuelve los minutos que faltan (0 = no hay bloqueo).
+create or replace function privado.pin_bloqueo(p_ip text)
+returns int language plpgsql security definer set search_path = '' as $$
+declare n int; t timestamptz;
 begin
+  select count(*), max(created_at) into n, t from privado.pin_fallos
+   where ip = p_ip and created_at > now() - interval '15 minutes';
+  if n >= 8 then return greatest(1, ceil(extract(epoch from (t + interval '15 minutes' - now())) / 60)::int); end if;
+
+  select count(*), min(created_at) into n, t from privado.pin_fallos
+   where created_at > now() - interval '24 hours';
+  if n >= 60 then return greatest(1, ceil(extract(epoch from (t + interval '24 hours' - now())) / 60)::int); end if;
+  return 0;
+end;
+$$;
+
+-- Revisa el PIN sin lanzar error (así el intento fallido queda guardado).
+-- Devuelve null si es correcto, o 'SIN_PIN' / 'BLOQUEADO:<min>' / 'PIN_INCORRECTO'.
+create or replace function privado.revisar_pin(p_pin text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_ip text := privado.ip_cliente(); m int;
+begin
+  perform pg_advisory_xact_lock(hashtext('pronosticos_pin'));  -- un intento a la vez (evita probar en paralelo)
   if not exists (select 1 from public.ajustes where id = 1 and pin_hash is not null) then
-    raise exception 'SIN_PIN: Primero configura el PIN del grupo';
+    return 'SIN_PIN';
   end if;
-  if not privado.pin_ok(p_pin) then
-    perform pg_sleep(0.6);  -- frena intentos por fuerza bruta
-    raise exception 'PIN_INCORRECTO: PIN incorrecto';
+  m := privado.pin_bloqueo(v_ip);
+  if m > 0 then return 'BLOQUEADO:' || m; end if;
+  if privado.pin_ok(p_pin) then
+    delete from privado.pin_fallos where ip = v_ip;
+    return null;
   end if;
+  insert into privado.pin_fallos (ip) values (v_ip);
+  delete from privado.pin_fallos where created_at < now() - interval '2 days';
+  perform pg_sleep(0.6);  -- frena intentos por fuerza bruta
+  return 'PIN_INCORRECTO';
 end;
 $$;
 
 -- ---------- API pública (RPC) ----------
+-- Las funciones de escritura devuelven {"ok": true, "data": ...} o {"error": "<código>"}.
 create or replace function public.tiene_pin()
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.ajustes where id = 1 and pin_hash is not null);
@@ -85,57 +133,62 @@ $$;
 
 create or replace function public.verificar_pin(p_pin text)
 returns boolean language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
 begin
-  if privado.pin_ok(p_pin) then return true; end if;
-  perform pg_sleep(0.6);
-  return false;
+  if e like 'BLOQUEADO:%' then raise exception '%', e; end if;  -- nada que guardar: se puede lanzar
+  return e is null;
 end;
 $$;
 
 create or replace function public.establecer_pin(p_actual text, p_nuevo text)
-returns void language plpgsql security definer set search_path = '' as $$
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text;
 begin
   if p_nuevo is null or length(p_nuevo) < 4 or length(p_nuevo) > 64 then
-    raise exception 'PIN_INVALIDO: El PIN debe tener entre 4 y 64 caracteres';
+    return jsonb_build_object('error', 'PIN_INVALIDO');
   end if;
   if exists (select 1 from public.ajustes where id = 1 and pin_hash is not null) then
-    perform privado.exigir_pin(p_actual);
+    e := privado.revisar_pin(p_actual);
+    if e is not null then return jsonb_build_object('error', e); end if;
   end if;
   insert into public.ajustes (id, pin_hash)
   values (1, extensions.crypt(p_nuevo, extensions.gen_salt('bf')))
   on conflict (id) do update set pin_hash = excluded.pin_hash;
+  return jsonb_build_object('ok', true);
 end;
 $$;
 
 create or replace function public.guardar_resultado(
   p_pin text, p_sorteo_id uuid, p_fecha date, p_numero text, p_autor text default null)
-returns public.resultados language plpgsql security definer set search_path = '' as $$
-declare r public.resultados;
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r public.resultados; e text := privado.revisar_pin(p_pin);
 begin
-  perform privado.exigir_pin(p_pin);
+  if e is not null then return jsonb_build_object('error', e); end if;
   insert into public.resultados (sorteo_id, fecha, numero, autor)
   values (p_sorteo_id, p_fecha, p_numero, nullif(left(trim(coalesce(p_autor, '')), 40), ''))
   on conflict (sorteo_id, fecha) do update
     set numero = excluded.numero, autor = excluded.autor, created_at = now()
   returning * into r;
-  return r;
+  return jsonb_build_object('ok', true, 'data', to_jsonb(r));
 end;
 $$;
 
 create or replace function public.borrar_resultado(p_pin text, p_id uuid)
-returns void language plpgsql security definer set search_path = '' as $$
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
 begin
-  perform privado.exigir_pin(p_pin);
+  if e is not null then return jsonb_build_object('error', e); end if;
   delete from public.resultados where id = p_id;
+  return jsonb_build_object('ok', true);
 end;
 $$;
 
 create or replace function public.guardar_sorteo(
   p_pin text, p_id uuid, p_nombre text, p_pais text, p_hora time, p_color text, p_activo boolean)
-returns public.sorteos language plpgsql security definer set search_path = '' as $$
-declare s public.sorteos;
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare s public.sorteos; e text := privado.revisar_pin(p_pin);
 begin
-  perform privado.exigir_pin(p_pin);
+  if e is not null then return jsonb_build_object('error', e); end if;
   if p_id is null then
     insert into public.sorteos (nombre, pais, hora, color, activo)
     values (coalesce(trim(p_nombre), ''), trim(p_pais), p_hora, p_color, coalesce(p_activo, true))
@@ -147,45 +200,55 @@ begin
      where id = p_id
     returning * into s;
   end if;
-  return s;
+  return jsonb_build_object('ok', true, 'data', to_jsonb(s));
 end;
 $$;
 
 create or replace function public.borrar_sorteo(p_pin text, p_id uuid)
-returns void language plpgsql security definer set search_path = '' as $$
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
 begin
-  perform privado.exigir_pin(p_pin);
+  if e is not null then return jsonb_build_object('error', e); end if;
   delete from public.sorteos where id = p_id;
+  return jsonb_build_object('ok', true);
 end;
 $$;
 
 -- p_datos: {"00": ["12","34",...], "01": [...], ...}  → reemplaza toda la tabla
 create or replace function public.importar_jaladeras(p_pin text, p_datos jsonb)
-returns int language plpgsql security definer set search_path = '' as $$
-declare n int;
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare n int; e text := privado.revisar_pin(p_pin);
 begin
-  perform privado.exigir_pin(p_pin);
+  if e is not null then return jsonb_build_object('error', e); end if;
   delete from public.jaladeras where numero is not null;
   insert into public.jaladeras (numero, lista)
   select key, array(select jsonb_array_elements_text(value))
   from jsonb_each(p_datos)
   where key ~ '^[0-9]{2}$';
   get diagnostics n = row_count;
-  return n;
+  return jsonb_build_object('ok', true, 'data', n);
 end;
 $$;
 
 create or replace function public.guardar_jaladera(p_pin text, p_numero text, p_lista text[])
-returns void language plpgsql security definer set search_path = '' as $$
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
 begin
-  perform privado.exigir_pin(p_pin);
+  if e is not null then return jsonb_build_object('error', e); end if;
   insert into public.jaladeras (numero, lista, updated_at)
   values (p_numero, coalesce(p_lista, '{}'), now())
   on conflict (numero) do update set lista = excluded.lista, updated_at = now();
+  return jsonb_build_object('ok', true);
 end;
 $$;
 
 revoke execute on all functions in schema privado from public, anon, authenticated;
+revoke execute on function
+  public.tiene_pin(), public.verificar_pin(text), public.establecer_pin(text, text),
+  public.guardar_resultado(text, uuid, date, text, text), public.borrar_resultado(text, uuid),
+  public.guardar_sorteo(text, uuid, text, text, time, text, boolean), public.borrar_sorteo(text, uuid),
+  public.importar_jaladeras(text, jsonb), public.guardar_jaladera(text, text, text[])
+from public;
 grant execute on function
   public.tiene_pin(), public.verificar_pin(text), public.establecer_pin(text, text),
   public.guardar_resultado(text, uuid, date, text, text), public.borrar_resultado(text, uuid),
