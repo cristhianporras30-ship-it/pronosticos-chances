@@ -1,5 +1,7 @@
 # 🎱 Pronósticos Chances
 
+**👉 Abrir la app: https://cristhianporras30-ship-it.github.io/pronosticos-chances/**
+
 App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o los que agreguen) y ver los números más probables según la **jaladera** de cada número. Hecha solo por diversión.
 
 ## Cómo funciona el pronóstico
