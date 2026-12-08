@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261207a';
+import { pChi2 } from './gordo.js?v=20261207b';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -67,11 +67,14 @@ export function etiquetaSorteo(s) {
   return s.nombre ? `${s.nombre} · ${fmtHora(s.hora)}` : fmtHora(s.hora);
 }
 
-/** Sorteos activos del mismo país ordenados por hora (la "cadena"). */
-export function cadenaDe(sorteos, s) {
+/**
+ * La "cadena" del día: todos los sorteos activos en orden de hora, mezclando países
+ * (Nica 11 AM → CR 12:55 → Nica 3 PM → CR 4:30 → CR 7:30 → Nica 9 PM).
+ */
+export function cadenaDe(sorteos) {
   return sorteos
-    .filter((x) => x.activo && x.pais === s.pais)
-    .sort((a, b) => normHora(a.hora).localeCompare(normHora(b.hora)));
+    .filter((x) => x.activo)
+    .sort((a, b) => normHora(a.hora).localeCompare(normHora(b.hora)) || a.pais.localeCompare(b.pais));
 }
 
 /** Países activos, ordenados por su primer sorteo del día. */
@@ -86,12 +89,12 @@ export function paisesActivos(sorteos) {
 }
 
 /**
- * Sorteos que alimentan el pronóstico de `s` en `fecha`:
- *  - si no es el primero del día → los anteriores del mismo día y país
- *  - si es el primero → todos los del día anterior del mismo país
+ * Sorteos que alimentan el pronóstico de `s` en `fecha` (cadena con todos los países):
+ *  - si no es el primero del día → todos los anteriores del mismo día
+ *  - si es el primero → todos los del día anterior
  */
 export function fuentesDe(s, fecha, sorteos, resIdx) {
-  const cad = cadenaDe(sorteos, s);
+  const cad = cadenaDe(sorteos);
   const i = cad.findIndex((x) => x.id === s.id);
   if (i < 0) return [];
   const item = (f) => (x) => ({ sorteo: x, fecha: f, res: resIdx.get(claveRes(f, x.id)) || null });

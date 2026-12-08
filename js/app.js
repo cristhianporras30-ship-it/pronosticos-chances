@@ -1,7 +1,7 @@
-import { crearStore, PinError } from './store.js?v=20261207a';
-import * as L from './logic.js?v=20261207a';
-import { leerArchivoJaladeras } from './excel.js?v=20261207a';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261207a';
+import { crearStore, PinError } from './store.js?v=20261207b';
+import * as L from './logic.js?v=20261207b';
+import { leerArchivoJaladeras } from './excel.js?v=20261207b';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261207b';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -163,7 +163,7 @@ function renderHoy() {
     ${!hayJaladeras() ? `<div class="alert">${I('upload')}<div class="alert-text"><strong>Falta cargar la lista de jaladeras</strong>
       <span class="muted">Importa tu Excel para ver los números probables.</span></div>
       <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button></div>` : ''}
-    <section class="chains">${L.paisesActivos(state.sorteos).map((p) => renderCadena(p, prox?.id)).join('')}</section>
+    <section class="chains">${renderCadena(prox?.id)}</section>
     ${sel ? renderDetalle(sel) : ''}`;
 }
 
@@ -181,12 +181,18 @@ function renderDayBar() {
   </section>`;
 }
 
-function renderCadena(pais, proxId) {
+/** Nombre corto del país para las etiquetas. */
+const corto = (pais) => (pais === 'Costa Rica' ? 'CR' : pais === 'Nicaragua' ? 'Nica' : pais);
+
+/** Una sola cadena con todos los sorteos del día en orden de hora. */
+function renderCadena(proxId) {
   const f = state.fecha;
-  const cad = activos().filter((s) => s.pais === pais);
+  const cad = L.cadenaDe(state.sorteos);
   const hechos = cad.filter((s) => resDe(f, s.id)).length;
-  return `<div class="chain" style="--c:${cad[0].color}">
-    <div class="chain-head"><span class="chain-dot"></span><h3>${esc(pais)}</h3>
+  const paises = [...new Map(cad.map((s) => [s.pais, s.color])).entries()];
+  return `<div class="chain">
+    <div class="chain-head"><h3>Cadena del día</h3>
+      <span class="chain-paises">${paises.map(([p, c]) => `<span><i style="background:${c}"></i>${esc(p)}</span>`).join('')}</span>
       <span class="chain-meta">${hechos} de ${cad.length} registrados</span></div>
     <div class="chain-track" style="--n:${cad.length}">${cad.map((s) => renderPill(s, s.id === proxId)).join('')}</div>
   </div>`;
@@ -204,8 +210,9 @@ function renderPill(s, esProx) {
   if (st.tipo === 'hecho') txt = ev?.acierto ? `${I('check')} Acierto` : ev ? 'Sin acierto' : 'Registrado';
   else if (st.tipo === 'futuro') txt = f === L.hoyISO() ? `${I('clock')} en ${L.fmtFalta(st.min)}` : 'Programado';
   else txt = 'Por registrar';
-  return `<button class="${cls.join(' ')}" data-act="sel" data-id="${s.id}" aria-pressed="${s.id === state.selId}">
+  return `<button class="${cls.join(' ')}" style="--c:${s.color}" data-act="sel" data-id="${s.id}" aria-pressed="${s.id === state.selId}">
     ${ev?.acierto ? `<span class="hit-mark">${I('check')}</span>` : ''}
+    <span class="pill-pais"><i></i>${esc(corto(s.pais))}</span>
     <span class="pill-time">${L.fmtHora(s.hora)}</span>
     ${st.r ? ball(st.r.numero, 'md') : ballVacia('md')}
     ${s.nombre ? `<span class="pill-name">${esc(s.nombre)}</span>` : ''}
@@ -287,11 +294,11 @@ function chip(n, p, r, prob) {
 function renderGrupo(g, p, r) {
   const items = g.items.map((it) => {
     if (!it.res) {
-      return `<div class="src src-pending"><div class="src-id"><span class="src-time">${L.fmtHora(it.sorteo.hora)}</span>${ballVacia('sm')}</div>
+      return `<div class="src src-pending"><div class="src-id"><span class="src-time">${esc(corto(it.sorteo.pais))} ${L.fmtHora(it.sorteo.hora)}</span>${ballVacia('sm')}</div>
         <div class="src-body muted">Aún no se registra este resultado.</div></div>`;
     }
     const lista = state.jal[it.res.numero] || [];
-    return `<div class="src"><div class="src-id"><span class="src-time">${L.fmtHora(it.sorteo.hora)}</span>${ball(it.res.numero, 'sm', '', `--c:${it.sorteo.color}`)}</div>
+    return `<div class="src"><div class="src-id"><span class="src-time">${esc(corto(it.sorteo.pais))} ${L.fmtHora(it.sorteo.hora)}</span>${ball(it.res.numero, 'sm', '', `--c:${it.sorteo.color}`)}</div>
       <div class="src-body">
         <div class="src-label">Jaladera del <b>${it.res.numero}</b> · ${lista.length} números</div>
         ${lista.length ? `<div class="chips">${lista.map((n) => chip(n, p, r)).join('')}</div>`
@@ -1140,7 +1147,7 @@ async function guardarResultado(form) {
     } else {
       toast(`Guardado: ${s.pais} ${L.fmtHora(s.hora)} → ${numero}`, 'ok');
     }
-    const cad = L.cadenaDe(state.sorteos, s);
+    const cad = L.cadenaDe(state.sorteos);
     const i = cad.findIndex((x) => x.id === s.id);
     if (i >= 0 && i < cad.length - 1) { state.selId = cad[i + 1].id; render(); }
   } catch (e) { toast(e.message, 'error'); btn.disabled = false; }

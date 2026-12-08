@@ -6,10 +6,11 @@ App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o 
 
 ## Cómo funciona el pronóstico
 
-- Los sorteos del **mismo país** forman una cadena ordenada por hora.
-- Para pronosticar un sorteo se usan **los sorteos anteriores del mismo día** con su jaladera.
-  Ejemplo: Costa Rica 7:30 PM usa el 12:55 PM y el 4:30 PM.
-- El **primer sorteo del día** (p. ej. Nicaragua 11:00 AM) usa **los del día anterior**.
+- **Todos los sorteos del día forman una sola cadena por hora, mezclando países:**
+  Nica 11:00 AM → CR 12:55 PM → Nica 3:00 PM → CR 4:30 PM → CR 7:30 PM → Nica 9:00 PM.
+- Para pronosticar un sorteo se usan **todos los sorteos anteriores del mismo día** con su jaladera.
+  Ejemplo: Costa Rica 4:30 PM usa Nica 11:00 AM, CR 12:55 PM y Nica 3:00 PM.
+- El **primer sorteo del día** (Nicaragua 11:00 AM) usa **todos los del día anterior**.
 - Se juntan todas las jaladeras en una **jaladera unida**, ordenada de más a menos probable.
 - **El más probable** sale de un modelo estadístico que aprende de los resultados del grupo (solo con sorteos anteriores al día que se pronostica):
   - mide cuántas veces salió un número según su situación en las jaladeras (en 1, 2 o 3+ listas; en el primer, medio o último tercio de la lista) y según cuántas veces salió en ese país en los últimos 30 días;

@@ -4,7 +4,7 @@
 //                   | 43 | 12-34-56 |              (o la lista en una sola celda, separada por - , ; espacios)
 //                   | 43 | 12 |  + | 43 | 34 | ... (formato largo: una fila por par número→jalado)
 //  B) Por columnas: encabezados 00..99 en una fila y la lista de cada número hacia abajo.
-import { pad2 } from './logic.js?v=20261207a';
+import { pad2 } from './logic.js?v=20261207b';
 
 const FUENTES_XLSX = [
   'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs',

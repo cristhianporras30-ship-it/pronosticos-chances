@@ -797,3 +797,18 @@ input[type=color] { width: 36px; height: 32px; padding: 0; border: 0; background
 .tabla-modelo td b { color: var(--text); }
 .top-pick .desempate { margin-top: 10px; font-size: 12.5px; color: var(--faint); }
 .top-pick .desempate b { color: var(--muted); }
+
+/* ---------------------------------------------------------------- Cadena única (todos los países) */
+.chain { --c: var(--violet); }
+.chain-head { flex-wrap: wrap; }
+.chain-paises { display: inline-flex; gap: 12px; font-size: 12px; color: var(--muted); }
+.chain-paises span { display: inline-flex; align-items: center; gap: 6px; }
+.chain-paises i, .pill-pais i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.pill-pais { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.pill-pais i { background: var(--c); box-shadow: 0 0 8px var(--c); }
+.pill { border-top: 2px solid color-mix(in oklab, var(--c) 55%, transparent); }
+@media (max-width: 760px) {
+  .chain-track { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px; }
+  .pill:nth-child(3n)::after { display: none; }
+  .chain-paises { order: 3; width: 100%; }
+}
