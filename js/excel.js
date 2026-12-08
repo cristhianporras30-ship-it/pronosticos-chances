@@ -4,7 +4,7 @@
 //                   | 43 | 12-34-56 |              (o la lista en una sola celda, separada por - , ; espacios)
 //                   | 43 | 12 |  + | 43 | 34 | ... (formato largo: una fila por par número→jalado)
 //  B) Por columnas: encabezados 00..99 en una fila y la lista de cada número hacia abajo.
-import { pad2 } from './logic.js';
+import { pad2 } from './logic.js?v=20261207a';
 
 const FUENTES_XLSX = [
   'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs',
@@ -71,16 +71,50 @@ export function interpretarFilas(rows) {
   return { modo, datos, total: Object.keys(datos).length };
 }
 
+/**
+ * Junta varias listas del mismo número (p. ej. una hoja por sorteo) en una sola.
+ * Orden: primero los que aparecen en más hojas; luego por su mejor posición relativa en su lista.
+ */
+export function unirJaladeras(conjuntos) {
+  const out = {};
+  const claves = new Set(conjuntos.flatMap((d) => Object.keys(d)));
+  for (const k of claves) {
+    const info = new Map();
+    for (const d of conjuntos) {
+      const lista = d[k] || [];
+      lista.forEach((n, pos) => {
+        const rel = lista.length > 1 ? pos / lista.length : 0;
+        const x = info.get(n) || { veces: 0, rel: 1, pos: 1e9 };
+        x.veces++; x.rel = Math.min(x.rel, rel); x.pos = Math.min(x.pos, pos);
+        info.set(n, x);
+      });
+    }
+    out[k] = [...info.entries()]
+      .sort((a, b) => b[1].veces - a[1].veces || a[1].rel - b[1].rel || a[1].pos - b[1].pos || a[0].localeCompare(b[0]))
+      .map(([n]) => n);
+  }
+  return out;
+}
+
 export async function leerArchivoJaladeras(file) {
   const XLSX = await cargarXLSX();
   const wb = XLSX.read(await file.arrayBuffer());
-  let mejor = null;
+  const hojas = [];
   for (const hoja of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[hoja], { header: 1, raw: true, defval: null, blankrows: false });
     const r = interpretarFilas(rows);
-    if (!mejor || r.total > mejor.total) mejor = { ...r, hoja };
+    if (r.total) hojas.push({ ...r, hoja });
   }
-  if (!mejor || !mejor.total) throw new Error('No encontré números con su lista en el archivo.');
+  if (!hojas.length) throw new Error('No encontré números con su lista en el archivo.');
+  // Todas las hojas que parecen una lista completa de jaladeras (50+ números) se juntan en una sola
+  hojas.sort((a, b) => b.total - a.total);
+  const completas = hojas.filter((h) => h.total >= 50);
+  const usar = completas.length > 1 ? completas : [hojas[0]];
+  const datos = usar.length > 1 ? unirJaladeras(usar.map((h) => h.datos)) : usar[0].datos;
+  const mejor = {
+    modo: usar[0].modo, datos, total: Object.keys(datos).length,
+    hoja: usar.map((h) => h.hoja).join(', '), unidas: usar.length,
+  };
   const claves = Object.keys(mejor.datos).sort();
   const largos = claves.map((k) => mejor.datos[k].length);
   const faltan = [];

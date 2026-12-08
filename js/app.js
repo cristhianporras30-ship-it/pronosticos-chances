@@ -1,7 +1,7 @@
-import { crearStore, PinError } from './store.js';
-import * as L from './logic.js';
-import { leerArchivoJaladeras } from './excel.js';
-import { analizarGordo, GORDO_2026 } from './gordo.js';
+import { crearStore, PinError } from './store.js?v=20261207a';
+import * as L from './logic.js?v=20261207a';
+import { leerArchivoJaladeras } from './excel.js?v=20261207a';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261207a';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -61,6 +61,7 @@ const state = {
   cargando: true, error: null,
   tienePin: null,
   sync: null, sincronizando: false,
+  modelos: new Map(),
   gordo: null, gordoA: null, gordoErr: null, gordoCargando: false, iaPensando: false,
 };
 let store;
@@ -76,6 +77,7 @@ async function recargar() {
     state.jal = d.jal;
     state.resIdx = L.indexarResultados(d.resultados);
     state.ev = L.evaluarTodo(d.sorteos, d.resultados, state.resIdx, d.jal);
+    state.modelos = new Map();
     state.error = null;
   } catch (e) {
     console.error(e);
@@ -90,6 +92,13 @@ const sorteoPorId = (id) => state.sorteos.find((s) => s.id === id);
 /** De dónde salió un resultado (solo para los cargados por el sistema; no se muestran nombres). */
 const origen = (r) => (/^Auto/.test(r.autor || '') ? 'Cargado automáticamente' : r.autor === 'Carga histórica' ? 'Carga histórica' : '');
 const hayJaladeras = () => Object.keys(state.jal).length > 0;
+/** Modelo estadístico entrenado con los resultados anteriores a `fecha` (se guarda en memoria). */
+function modeloPara(fecha) {
+  if (!state.modelos.has(fecha)) state.modelos.set(fecha, L.entrenarModelo(state.sorteos, state.resultados, state.resIdx, state.jal, fecha));
+  return state.modelos.get(fecha);
+}
+const fmtPct = (x) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0).replace('.', ',')}%`;
+const fmtEf = (x) => `×${x.toFixed(2).replace('.', ',')}`;
 
 // ================================================================ Render principal
 function render() {
@@ -208,6 +217,7 @@ function renderDetalle(s) {
   const f = state.fecha;
   const grupos = L.fuentesDe(s, f, state.sorteos, state.resIdx);
   const p = L.pronostico(grupos, state.jal);
+  const pe = p.conLista ? L.pronosticoEstadistico(p, modeloPara(f), s.pais, f) : null;
   const r = resDe(f, s.id);
   const st = estadoSorteo(s, f);
   let estado;
@@ -229,7 +239,7 @@ function renderDetalle(s) {
         <div class="panel-head"><h3>Sorteos anteriores y su jaladera</h3><span class="hint">Toca un número para ver en qué listas aparece</span></div>
         ${grupos.map((g) => renderGrupo(g, p, r)).join('')}
       </div>
-      <aside class="panel picks">${renderPicks(p, r)}</aside>
+      <aside class="panel picks">${renderPicks(p, r, pe, f)}</aside>
     </div>
   </section>`;
 }
@@ -265,13 +275,13 @@ function renderResultado(s, r, p) {
   </form>`;
 }
 
-function chip(n, p, r) {
+function chip(n, p, r, prob) {
   const c = p.map.get(n);
   const cls = ['chip'];
   if (c && c.count >= 2) cls.push('rep');
   if (r && r.numero === n) cls.push('hit');
   if (state.hl === n) cls.push('hl');
-  return `<button class="${cls.join(' ')}" data-act="hl" data-n="${n}">${n}${c && c.count >= 2 ? `<sup>×${c.count}</sup>` : ''}</button>`;
+  return `<button class="${cls.join(' ')}" data-act="hl" data-n="${n}"${prob ? ` data-tip="<b>${n}</b> · ${fmtPct(prob)}${c ? `<br>${esc(L.nombreCeldaJal(L.celdaJal(c)))}` : ''}"` : ''}>${n}${c && c.count >= 2 ? `<sup>×${c.count}</sup>` : ''}</button>`;
 }
 
 function renderGrupo(g, p, r) {
@@ -294,7 +304,7 @@ function renderGrupo(g, p, r) {
   </div>`;
 }
 
-function renderPicks(p, r) {
+function renderPicks(p, r, pe, f) {
   if (!hayJaladeras()) {
     return `<div class="empty">${I('upload')}<strong>Sin lista de jaladeras</strong><p>Importa tu Excel para ver el pronóstico.</p>
       <button class="btn btn-primary" data-act="importar">Importar Excel</button></div>`;
@@ -305,27 +315,45 @@ function renderPicks(p, r) {
   if (!p.top) {
     return `<div class="empty">${I('info')}<strong>Sin números para sugerir</strong><p>Los números anteriores no tienen jaladera cargada.</p></div>`;
   }
-  const top = p.top;
-  const porque = top.count >= 2
-    ? `Aparece en <b>${top.count} jaladeras</b> a la vez`
-    : `Es el primero en la jaladera del <b>${p.fuentes[top.de[0]].numero}</b>`;
-  const fuertes = p.ranking.slice(1, 6);
-  const nRep = p.ranking.filter((c) => c.count >= 2).length;
+  const top = pe.top;
+  const m = modeloPara(f);
+  const celda = L.celdaJal(top);
+  const enListas = top.de.map((fi) => {
+    const fu = p.fuentes[fi];
+    return `<b>${fu.numero}</b> (puesto ${fu.lista.indexOf(top.numero) + 1} de ${fu.lista.length})`;
+  });
+  const datoJal = m.jal[celda], datoRec = m.rec[L.celdaRec(top.recientes)];
+  const razon = (texto, ef, dato) => `<li><span>${texto}</span><b class="${ef > 1.02 ? 'up' : ef < 0.98 ? 'down' : ''}"
+    data-tip="${dato ? `Con los datos del grupo: salieron <b>${dato.salidas}</b> números así cuando el azar esperaba <b>${dato.esperadas.toFixed(1)}</b>` : 'Sin datos todavía'}">${fmtEf(ef)}</b></li>`;
+  const siguen = pe.ranking.slice(1, 6);
+  const nRep = pe.ranking.filter((c) => c.count >= 2).length;
   return `
     <div class="top-pick">
       <span class="eyebrow">El más probable</span>
       ${ball(top.numero, 'xl', 'gold pop')}
-      <p>${porque}</p>
+      <p>Probabilidad estimada <b>${fmtPct(top.prob)}</b> · el azar da 1%</p>
+      <ul class="razones">
+        <li class="fuente"><span>En la jaladera del ${enListas.join(' y del ')}</span></li>
+        ${razon(L.nombreCeldaJal(celda), top.fJal, datoJal)}
+        ${razon(L.nombreCeldaRec(L.celdaRec(top.recientes)).replace('30 días', `30 días en ${esc(p.fuentes[0].sorteo.pais)}`), top.fRec, datoRec)}
+      </ul>
+      ${Math.abs(top.fJal - 1) < 0.005 && Math.abs(top.fRec - 1) < 0.005
+        ? `<p class="desempate">Los datos todavía no muestran ventaja medible: gana por estar en ${top.count >= 2 ? `<b>${top.count} jaladeras</b>` : 'la jaladera'} y lo más arriba posible.</p>` : ''}
       ${p.pendientes ? `<p class="warn" style="margin-top:6px">Faltan ${p.pendientes} resultado${p.pendientes > 1 ? 's' : ''} anterior${p.pendientes > 1 ? 'es' : ''}: el pronóstico puede cambiar.</p>` : ''}
-      ${fuertes.length ? `<div class="also"><span class="eyebrow">Le siguen</span>
-        <div class="row">${fuertes.map((c) => ball(c.numero, 'sm', 'gold')).join('')}</div></div>` : ''}
+      ${siguen.length ? `<div class="also"><span class="eyebrow">Le siguen</span>
+        <div class="row">${siguen.map((c) => `<span class="sig" data-tip="<b>${c.numero}</b> · ${fmtPct(c.prob)}<br>${esc(L.nombreCeldaJal(L.celdaJal(c)))}">${ball(c.numero, 'sm', 'gold')}<small>${fmtPct(c.prob)}</small></span>`).join('')}</div></div>` : ''}
     </div>
-    <div class="panel-head"><h3>Todos los números · ${p.ranking.length}</h3>${nRep ? `<span class="hint">${nRep} se repiten</span>` : ''}</div>
-    <div class="chips">${p.ranking.map((c) => chip(c.numero, p, r)).join('')}</div>
+    <div class="cobertura">
+      <div><span>La jaladera unida cubre</span><b>${fmtPct(pe.probLista)}</b><small>de probabilidad estimada · el azar daría ${fmtPct(pe.azarLista)} con ${p.ranking.length} números</small></div>
+    </div>
+    <div class="panel-head"><h3>Jaladera unida · ${p.ranking.length} números</h3>${nRep ? `<span class="hint">${nRep} se repiten</span>` : ''}</div>
+    <p class="hint" style="margin:-8px 0 10px">Ordenada de más a menos probable.</p>
+    <div class="chips">${pe.ranking.map((c) => chip(c.numero, p, r, c.prob)).join('')}</div>
     <div class="legend">
       <span><i class="rep"></i> Se repite (×2 = en 2 listas)</span>
       ${r ? '<span><i class="hit"></i> Número que salió</span>' : ''}
-    </div>`;
+    </div>
+    <p class="modelo-nota">${I('info')}<span>Modelo aprendido con <b>${m.nJal}</b> sorteos con jaladera y <b>${m.nRec}</b> para la frecuencia reciente. Un efecto solo se usa si los datos lo confirman; si no, vale ×1. Ningún modelo predice un sorteo al azar: es una guía para escoger.</span></p>`;
 }
 
 // ================================================================ Vista: HISTORIAL
@@ -467,6 +495,7 @@ function renderStats() {
             <div class="rank-list">${frios.map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(x.n, 'sm', '', '--c:#38bdf8')}<span class="info">${x.d === null ? '<b>Nunca</b> ha salido' : `<b>${x.d}</b> días`}</span></div>`).join('')}</div></div>
         </div>
       </div>
+      ${renderCardModelo()}
       <div class="card">
         <h3>Últimos aciertos</h3>
         <p class="sub">Cuando el número ganador estaba en la jaladera.</p>
@@ -662,6 +691,28 @@ function renderGordo() {
       <li><b>IA:</b> modelo de lenguaje gratuito (Pollinations). Recibe solo estas estadísticas; no tiene información secreta.</li>
     </ul>
     <p class="faint">Fuentes: JPS, La Nación, Teletica, Telediario, El Observador, Diario Extra y La Teja.</p>
+  </div>`;
+}
+
+function renderCardModelo() {
+  const m = modeloPara(L.addDias(L.hoyISO(), 1));
+  const fila = (nombre, x) => `<tr><td>${esc(nombre)}</td><td><b>${x.salidas}</b></td><td>${x.esperadas.toFixed(1).replace('.', ',')}</td>
+    <td><span class="ef ${x.efecto > 1.02 ? 'up' : x.efecto < 0.98 ? 'down' : ''}">${fmtEf(x.efecto)}</span></td></tr>`;
+  const rango = (k) => (k === 'fuera' ? 99 : +k[0] * 3 + ['arriba', 'medio', 'abajo'].indexOf(k.split('|')[1] || ''));
+  const orden = (t) => Object.entries(t).filter(([, x]) => x.esperadas >= 0.5).sort((a, b) => rango(a[0]) - rango(b[0]) || a[0].localeCompare(b[0]));
+  const jal = orden(m.jal).filter(([k]) => k !== 'fuera');
+  return `<div class="card">
+    <h3>Lo que dicen los datos del grupo</h3>
+    <p class="sub">Cuántas veces salieron los números según su situación, contra lo que daría el azar. Esto es lo que usa el pronóstico para escoger "el más probable".</p>
+    <table class="tabla-modelo">
+      <thead><tr><th>Situación del número</th><th>Salieron</th><th>Azar</th><th>Efecto</th></tr></thead>
+      <tbody>
+        ${jal.length ? jal.map(([k, x]) => fila(L.nombreCeldaJal(k), x)).join('') + (m.jal.fuera ? fila(L.nombreCeldaJal('fuera'), m.jal.fuera) : '')
+          : `<tr><td colspan="4" class="muted">Importa las jaladeras para medir cuánto aciertan.</td></tr>`}
+        ${orden(m.rec).map(([k, x]) => fila(L.nombreCeldaRec(k), x)).join('')}
+      </tbody>
+    </table>
+    <p class="nota">Efecto ×1,30 = sale 30% más de lo esperado. Se calcula con ${m.nJal} sorteos con jaladera y ${m.nRec} con historial de 30 días, y se acerca a ×1 cuando hay pocos datos.</p>
   </div>`;
 }
 
@@ -1024,7 +1075,8 @@ async function importarArchivo(file) {
   const m = modal(`<div class="modal-form">
     <div class="modal-icon">${I('upload')}</div>
     <h3>Revisar importación</h3>
-    <p class="muted">${esc(file.name)} · hoja «${esc(info.hoja)}» · formato por ${info.modo}</p>
+    <p class="muted">${esc(file.name)} · ${info.unidas > 1 ? `${info.unidas} hojas unidas en una sola lista («${esc(info.hoja)}»)` : `hoja «${esc(info.hoja)}»`} · formato por ${info.modo}</p>
+    ${info.unidas > 1 ? `<p class="muted" style="font-size:13px">Cada número queda con una sola jaladera: primero los que se repiten en más hojas.</p>` : ''}
     <div class="pv-stats">
       <div><strong>${info.total}</strong><span>números con lista</span></div>
       <div><strong>${info.promedio.toFixed(1)}</strong><span>por lista (promedio)</span></div>

@@ -38,6 +38,8 @@ function gammaQ(a, x) {
   }
   return Math.exp(-x + a * Math.log(x) - lnGamma(a)) * h;
 }
+/** p-valor de una chi-cuadrado con `gl` grados de libertad. */
+export const pChi2 = (chi2, gl) => gammaQ(gl / 2, chi2 / 2);
 /** Prueba chi-cuadrado de bondad de ajuste contra una distribución uniforme. */
 export function chiUniforme(observados) {
   const n = observados.reduce((a, b) => a + b, 0);

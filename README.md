@@ -10,8 +10,13 @@ App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o 
 - Para pronosticar un sorteo se usan **los sorteos anteriores del mismo día** con su jaladera.
   Ejemplo: Costa Rica 7:30 PM usa el 12:55 PM y el 4:30 PM.
 - El **primer sorteo del día** (p. ej. Nicaragua 11:00 AM) usa **los del día anterior**.
-- Se juntan todas las jaladeras: los números que aparecen en varias listas suben de puesto (×2, ×3…).
-  Empates: gana el que está más arriba en su lista.
+- Se juntan todas las jaladeras en una **jaladera unida**, ordenada de más a menos probable.
+- **El más probable** sale de un modelo estadístico que aprende de los resultados del grupo (solo con sorteos anteriores al día que se pronostica):
+  - mide cuántas veces salió un número según su situación en las jaladeras (en 1, 2 o 3+ listas; en el primer, medio o último tercio de la lista) y según cuántas veces salió en ese país en los últimos 30 días;
+  - compara contra lo que daría el azar (1 de 100) y calcula un **efecto** (×1,30 = sale 30% más);
+  - un efecto solo se usa si los datos lo confirman (prueba de heterogeneidad, p < 0,05) y se encoge hacia ×1 según la cantidad de datos (empírico-bayesiano, DerSimonian–Laird);
+  - la probabilidad de cada número es proporcional al producto de sus efectos. Si no hay ventaja medible, desempata: más listas y más arriba.
+- La tabla completa de efectos está en **Estadísticas → Lo que dicen los datos del grupo**.
 - Cuando se registra el resultado, la app marca si el número estaba en la lista (✓ Acierto).
 
 ## Uso diario
@@ -63,6 +68,8 @@ Pestaña **Jaladeras → Importar Excel** (.xlsx, .xls o .csv). Se detecta el fo
 | Lista en una celda | `43 · 12-34-56-78` |
 | Por columnas | Encabezados `00..99` y la lista hacia abajo |
 
+Si el archivo tiene **varias hojas** con jaladeras (por ejemplo una por sorteo o por país), se **juntan en una sola lista por número**: primero los números que se repiten en más hojas y luego por su posición. Solo se juntan hojas con 50 o más números.
+
 Antes de importar se muestra una vista previa. Importar **reemplaza** la lista completa. Cada jaladera también se puede editar a mano tocando su tarjeta.
 
 ## Estructura
@@ -80,7 +87,7 @@ supabase/schema.sql Esquema de la base de datos (tablas, RLS, funciones con PIN 
 supabase/functions/ Edge Functions: carga automática (sync-resultados) e IA del Gordo (gordo-ia)
 ```
 
-Sin build: son archivos estáticos. Las librerías (supabase-js, SheetJS, canvas-confetti) se cargan desde CDN.
+Sin build: son archivos estáticos. Al publicar cambios, sube la versión `?v=` de los `import` y de `index.html` (todos iguales) para que nadie quede con archivos viejos en caché. Las librerías (supabase-js, SheetJS, canvas-confetti) se cargan desde CDN.
 
 ## Probar en tu PC
 

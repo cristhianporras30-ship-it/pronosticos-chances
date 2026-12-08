@@ -1,3 +1,5 @@
+import { pChi2 } from './gordo.js?v=20261207a';
+
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -114,10 +116,12 @@ export function pronostico(grupos, jal) {
   const map = new Map();
   fuentes.forEach((f, fi) => {
     f.lista.forEach((n, pos) => {
+      const rel = f.lista.length > 1 ? pos / f.lista.length : 0; // 0 = arriba, →1 = abajo
       let c = map.get(n);
-      if (!c) { c = { numero: n, count: 0, mejorPos: pos, de: [] }; map.set(n, c); }
+      if (!c) { c = { numero: n, count: 0, mejorPos: pos, mejorRel: rel, de: [] }; map.set(n, c); }
       if (!c.de.includes(fi)) { c.count++; c.de.push(fi); }
       c.mejorPos = Math.min(c.mejorPos, pos);
+      c.mejorRel = Math.min(c.mejorRel, rel);
     });
   });
   const ranking = [...map.values()].sort(
@@ -141,4 +145,138 @@ export function evaluarTodo(sorteos, resultados, resIdx, jal) {
     ev.set(r.id, { acierto: !!c, count: c ? c.count : 0, cand: c || null, total: p.ranking.length });
   }
   return ev;
+}
+
+// ============ Modelo estadístico del grupo ============
+// Empírico-bayesiano: con los resultados ya registrados mide cuántas veces salió un número según
+//  (a) su situación en las jaladeras: en cuántas listas está y si está arriba, en medio o abajo, y
+//  (b) cuántas veces salió en ese país en los últimos 30 días.
+// Para cada situación v se compara salidas_v con esperadas_v (lo que daría el azar: cada número 1/100).
+// Encogimiento jerárquico (DerSimonian–Laird): se estima cuánta diferencia real hay entre situaciones (τ²)
+// descontando el ruido de Poisson; si las diferencias caben en el azar, τ² = 0 y todos los efectos valen ×1.
+// Cada efecto = 1 + (1 − B)(razón − 1), con B = ruido / (ruido + τ²): menos datos ⇒ más cerca de ×1.
+// La probabilidad de cada número es proporcional al producto de sus efectos (normalizada a 100%).
+export const DIAS_RECIENTES = 30;
+const TERCIO = ['arriba', 'medio', 'abajo'];
+
+export function celdaJal(c) {
+  if (!c) return 'fuera';
+  return `${Math.min(c.count, 3)}|${TERCIO[Math.min(2, Math.floor(c.mejorRel * 3))]}`;
+}
+export function nombreCeldaJal(celda) {
+  if (celda === 'fuera') return 'No está en ninguna jaladera';
+  const [k, t] = celda.split('|');
+  return `En ${k === '3' ? '3 o más' : k} jaladera${k === '1' ? '' : 's'} · ${t === 'arriba' ? 'primer tercio' : t === 'medio' ? 'tercio medio' : 'último tercio'}`;
+}
+export const celdaRec = (veces) => `r${Math.min(veces, 2)}`;
+export const nombreCeldaRec = (c) => ({ r0: 'No salió en los últimos 30 días', r1: 'Salió 1 vez en los últimos 30 días', r2: 'Salió 2 o más veces en 30 días' })[c];
+
+/** Índice país → resultados ordenados por fecha (para contar apariciones recientes). */
+export function resultadosPorPais(sorteos, resultados) {
+  const porId = new Map(sorteos.map((s) => [s.id, s]));
+  const m = new Map();
+  for (const r of resultados) {
+    const s = porId.get(r.sorteo_id);
+    if (!s) continue;
+    if (!m.has(s.pais)) m.set(s.pais, []);
+    m.get(s.pais).push(r);
+  }
+  for (const l of m.values()) l.sort((a, b) => a.fecha.localeCompare(b.fecha));
+  return m;
+}
+/** Veces que salió cada número 00–99 en el país en los DIAS_RECIENTES días antes de `fecha`. */
+export function conteoReciente(lista, fecha) {
+  const c = Array(100).fill(0);
+  const desde = addDias(fecha, -DIAS_RECIENTES);
+  for (const r of lista || []) {
+    if (r.fecha >= fecha) break;
+    if (r.fecha >= desde) c[+r.numero]++;
+  }
+  return c;
+}
+
+/** Efectos encogidos hacia ×1 según la evidencia (método de momentos de DerSimonian–Laird). */
+export function encoger(tabla) {
+  // Solo situaciones con suficientes datos (≥ 2 salidas esperadas) entran a la prueba
+  const filas = Object.entries(tabla).filter(([, x]) => x.esperadas >= 2);
+  const W = filas.reduce((a, [, x]) => a + x.esperadas, 0);
+  let tau2 = 0, p = 1;
+  if (filas.length > 1 && W > 0) {
+    const media = filas.reduce((a, [, x]) => a + x.salidas, 0) / W; // ≈ 1 (siempre sale un número)
+    const Q = filas.reduce((a, [, x]) => a + x.esperadas * (x.salidas / x.esperadas - media) ** 2, 0);
+    const c = W - filas.reduce((a, [, x]) => a + x.esperadas ** 2, 0) / W;
+    p = pChi2(Q, filas.length - 1);
+    // Si la diferencia entre situaciones cabe en el azar (p ≥ 0,05) no se usa: todos ×1
+    tau2 = c > 0 && p < 0.05 ? Math.max(0, (Q - (filas.length - 1)) / c) : 0;
+  }
+  const celdas = Object.fromEntries(Object.entries(tabla).map(([k, x]) => {
+    if (!x.esperadas) return [k, { ...x, efecto: 1 }];
+    const ruido = 1 / x.esperadas;
+    const B = tau2 > 0 ? ruido / (ruido + tau2) : 1;
+    const razon = (x.salidas + 2) / (x.esperadas + 2); // 2 pseudo-salidas: celdas chicas no se disparan
+    return [k, { ...x, efecto: Math.max(0.05, 1 + (1 - B) * (razon - 1)) }];
+  }));
+  return { celdas, tau2, p };
+}
+
+/** Aprende los efectos con los resultados anteriores a `hasta` (sin mirar el futuro). */
+export function entrenarModelo(sorteos, resultados, resIdx, jal, hasta) {
+  const porId = new Map(sorteos.map((s) => [s.id, s]));
+  const porPais = resultadosPorPais(sorteos, resultados);
+  const primera = new Map([...porPais].map(([p, l]) => [p, l[0]?.fecha]));
+  const acc = { jal: {}, rec: {} };
+  const sumar = (tabla, celda, esperado, salio) => {
+    const x = (tabla[celda] ||= { salidas: 0, esperadas: 0 });
+    x.esperadas += esperado;
+    if (salio) x.salidas++;
+  };
+  let nJal = 0, nRec = 0;
+  for (const r of resultados) {
+    if (r.fecha >= hasta) continue;
+    const s = porId.get(r.sorteo_id);
+    if (!s || !s.activo) continue;
+    const p = pronostico(fuentesDe(s, r.fecha, sorteos, resIdx), jal);
+    if (p.conLista) {
+      nJal++;
+      const cuenta = {};
+      for (const c of p.map.values()) { const k = celdaJal(c); cuenta[k] = (cuenta[k] || 0) + 1; }
+      cuenta.fuera = 100 - p.map.size;
+      const ganadora = celdaJal(p.map.get(r.numero));
+      for (const [k, n] of Object.entries(cuenta)) sumar(acc.jal, k, n / 100, k === ganadora);
+    }
+    if (addDias(primera.get(s.pais), DIAS_RECIENTES) <= r.fecha) {
+      nRec++;
+      const rc = conteoReciente(porPais.get(s.pais), r.fecha);
+      const cuenta = {};
+      rc.forEach((v) => { const k = celdaRec(v); cuenta[k] = (cuenta[k] || 0) + 1; });
+      const ganadora = celdaRec(rc[+r.numero]);
+      for (const [k, n] of Object.entries(cuenta)) sumar(acc.rec, k, n / 100, k === ganadora);
+    }
+  }
+  const jalE = encoger(acc.jal), recE = encoger(acc.rec);
+  return { jal: jalE.celdas, rec: recE.celdas, pJal: jalE.p, pRec: recE.p, nJal, nRec, porPais };
+}
+
+/**
+ * Probabilidad estimada de cada número para un pronóstico.
+ * Devuelve el ranking de la lista unida ordenado por probabilidad, la probabilidad total de la lista
+ * y los factores de cada número (para explicarlo).
+ */
+export function pronosticoEstadistico(p, modelo, pais, fecha) {
+  const rc = conteoReciente(modelo.porPais.get(pais), fecha);
+  const ef = (t, k) => t[k]?.efecto ?? 1;
+  const peso = Array.from({ length: 100 }, (_, i) => {
+    const n = pad2(i);
+    return ef(modelo.jal, celdaJal(p.map.get(n))) * ef(modelo.rec, celdaRec(rc[i]));
+  });
+  const total = peso.reduce((a, b) => a + b, 0);
+  const ranking = p.ranking.map((c) => {
+    const i = +c.numero;
+    return {
+      ...c, prob: peso[i] / total, recientes: rc[i],
+      fJal: ef(modelo.jal, celdaJal(c)), fRec: ef(modelo.rec, celdaRec(rc[i])),
+    };
+  }).sort((a, b) => b.prob - a.prob || b.count - a.count || a.mejorRel - b.mejorRel || a.mejorPos - b.mejorPos || a.numero.localeCompare(b.numero));
+  const probLista = ranking.reduce((a, c) => a + c.prob, 0);
+  return { ranking, top: ranking[0] || null, probLista, azarLista: p.map.size / 100, rc };
 }

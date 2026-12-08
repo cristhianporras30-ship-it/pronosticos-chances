@@ -1,6 +1,6 @@
 // Capa de datos: Supabase (compartido) o localStorage (modo local / demo).
-import { CONFIG } from './config.js';
-import { normHora } from './logic.js';
+import { CONFIG } from './config.js?v=20261207a';
+import { normHora } from './logic.js?v=20261207a';
 
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
 
