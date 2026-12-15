@@ -812,3 +812,108 @@ input[type=color] { width: 36px; height: 32px; padding: 0; border: 0; background
   .pill:nth-child(3n)::after { display: none; }
   .chain-paises { order: 3; width: 100%; }
 }
+
+/* ---------------------------------------------------------------- Honduras y El Salvador */
+.reg-paises { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.reg-pais {
+  display: flex; align-items: center; gap: 12px; text-align: left;
+  padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--border);
+  background: var(--surface); color: var(--text);
+  transition: border-color .2s, background .2s, box-shadow .2s, transform .2s;
+}
+.reg-pais:hover { border-color: color-mix(in oklab, var(--c) 45%, transparent); transform: translateY(-1px); }
+.reg-pais.on {
+  border-color: color-mix(in oklab, var(--c) 70%, transparent);
+  background: linear-gradient(135deg, color-mix(in oklab, var(--c) 18%, var(--surface)), var(--surface) 70%);
+  box-shadow: 0 14px 32px -18px color-mix(in oklab, var(--c) 80%, transparent);
+}
+.rp-cod {
+  width: 44px; height: 44px; border-radius: 14px; flex: none; display: grid; place-items: center;
+  font-weight: 800; font-size: 15px; letter-spacing: .04em; color: #071018;
+  background: linear-gradient(145deg, color-mix(in oklab, var(--c) 80%, #fff), var(--c));
+  box-shadow: 0 8px 18px -8px var(--c);
+}
+.reg-pais:not(.on) .rp-cod { background: var(--surface-3); color: var(--muted); box-shadow: none; }
+.rp-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rp-txt b { font-size: 17px; font-weight: 700; }
+.rp-txt small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-ult { flex: none; }
+.reg-pais:not(.on) .rp-ult { opacity: .55; }
+
+.reg-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+.reg-bar .seg button { display: inline-flex; align-items: center; gap: 6px; }
+.reg-bar .seg button .ico { width: 15px; height: 15px; }
+.reg-bar .seg button.on { background: color-mix(in oklab, var(--c) 22%, var(--surface-3)); }
+.reg-sync { display: inline-flex; align-items: center; gap: 2px; font-size: 12.5px; color: var(--muted); }
+.icon-btn-sm { width: 32px; height: 32px; border-radius: 10px; margin-left: 6px; }
+.icon-btn-sm .ico { width: 15px; height: 15px; }
+.seg-sm button { padding: 6px 10px; font-size: 12.5px; }
+.reg-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; }
+.reg-tools b { color: var(--text); }
+.chain-nota { display: flex; gap: 8px; align-items: flex-start; margin: 12px 4px 0; font-size: 12.5px; color: var(--faint); }
+.chain-nota .ico { width: 15px; height: 15px; margin-top: 1px; }
+
+.kpi strong.kpi-ball { display: flex; align-items: center; gap: 10px; font-size: 22px; }
+
+.card h3 .ico { width: 16px; height: 16px; vertical-align: -2px; margin-right: 4px; color: var(--muted); }
+.top-bars { gap: 9px; }
+.top-bars .bar-row { grid-template-columns: 62px minmax(0, 1fr) 34px; }
+.top-bars .bar-row .lbl { gap: 6px; }
+.top-bars .pos { width: 18px; text-align: right; color: var(--faint); font-size: 12px; font-weight: 700; }
+.top-bars .bar-track { height: 14px; }
+.top-bars .bar-fill { background: linear-gradient(90deg, color-mix(in oklab, var(--c) 55%, transparent), var(--c)); }
+.bar-ref { position: absolute; top: -4px; bottom: -4px; left: var(--ref); border-left: 1.5px dashed var(--muted); pointer-events: none; }
+
+.por-hora { display: grid; gap: 12px; }
+.ph-row { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 12px; align-items: center; }
+.ph-h { display: flex; flex-direction: column; padding-left: 10px; border-left: 3px solid var(--c); }
+.ph-h b { font-size: 15px; }
+.ph-h small { font-size: 11.5px; color: var(--faint); }
+.ph-nums { display: flex; gap: 12px; flex-wrap: wrap; }
+
+.res-card { padding: 8px 10px 12px; overflow-x: auto; }
+.tabla-res { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tabla-res th { text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); padding: 10px 6px; border-bottom: 1px solid var(--border); }
+.tabla-res th:first-child { text-align: left; }
+.tabla-res td { text-align: center; padding: 6px; border-bottom: 1px solid var(--border); }
+.tabla-res tr:last-child td { border-bottom: 0; }
+.tr-f { text-align: left !important; white-space: nowrap; }
+.tr-f b { display: block; font-weight: 600; }
+.tr-f small { color: var(--faint); font-size: 11.5px; }
+.tr-cell {
+  position: relative; border: 1px solid transparent; background: transparent; border-radius: 14px;
+  padding: 4px 8px; min-width: 52px; min-height: 46px; display: inline-grid; place-items: center; color: var(--faint);
+}
+.tr-cell:hover { background: rgba(255,255,255,.05); border-color: var(--border); }
+.tr-cell.hit { background: rgba(52, 211, 153, .1); border-color: rgba(52, 211, 153, .45); }
+.tr-cell .hit-mark {
+  position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--green); color: #052e1c;
+}
+.tr-cell .hit-mark .ico { width: 10px; height: 10px; stroke-width: 3.2; }
+.tr-cell.vacio { font-size: 12px; }
+.btn-block { width: 100%; justify-content: center; margin-top: 8px; }
+
+@media (max-width: 760px) {
+  .reg-paises { gap: 8px; }
+  .reg-pais { padding: 10px; gap: 8px; border-radius: 16px; }
+  .rp-cod { width: 36px; height: 36px; border-radius: 11px; font-size: 13px; }
+  .rp-txt b { font-size: 14.5px; }
+  .rp-txt small { font-size: 11px; }
+  .rp-ult .ball { --s: 30px; }
+  .reg-bar { flex-direction: column; align-items: stretch; }
+  .reg-bar .seg { width: 100%; }
+  .reg-bar .seg button { flex: 1; justify-content: center; padding: 8px 6px; }
+  .reg-sync { justify-content: center; }
+  .ph-row { grid-template-columns: 72px minmax(0, 1fr); }
+  .ph-nums { gap: 8px; }
+  .kpi strong.kpi-ball { font-size: 18px; gap: 8px; }
+}
+@media (max-width: 400px) {
+  .rp-txt small, .rp-ult { display: none; }
+  .rp-txt b { white-space: nowrap; }
+}
+@media (max-width: 760px) {
+  .chain-reg .chain-track { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+  .chain-reg .pill:nth-child(3n):not(:last-child)::after { display: block; }
+}

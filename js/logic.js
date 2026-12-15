@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261207b';
+import { pChi2 } from './gordo.js?v=20261214a';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -282,4 +282,32 @@ export function pronosticoEstadistico(p, modelo, pais, fecha) {
   }).sort((a, b) => b.prob - a.prob || b.count - a.count || a.mejorRel - b.mejorRel || a.mejorPos - b.mejorPos || a.numero.localeCompare(b.numero));
   const probLista = ranking.reduce((a, c) => a + c.prob, 0);
   return { ranking, top: ranking[0] || null, probLista, azarLista: p.map.size / 100, rc };
+}
+
+// ============ Loterías de la región (La Diaria de Honduras y El Salvador) ============
+// Van aparte de la cadena principal: cada país forma su propia cadena con sus sorteos del día
+// y se pronostica con la misma jaladera y el mismo modelo estadístico.
+export const REGION = {
+  HN: { cod: 'HN', nombre: 'Honduras', color: '#2dd4bf', horas: ['11:00', '15:00', '21:00'] },
+  SV: { cod: 'SV', nombre: 'El Salvador', color: '#818cf8', horas: ['11:00', '21:00'] },
+};
+
+/** Sorteos de un país de la región con la misma forma que los de la tabla `sorteos`. */
+export function sorteosRegion(cod) {
+  const r = REGION[cod];
+  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true }));
+}
+/** Filas de `region_resultados` de un país → resultados con `sorteo_id` como los principales. */
+export function resultadosRegion(filas, cod) {
+  return filas.filter((f) => f.pais === cod)
+    .map((f) => ({ id: f.id, sorteo_id: `${cod}-${f.hora}`, fecha: f.fecha, numero: f.numero, autor: f.autor, created_at: f.created_at }))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.sorteo_id.localeCompare(b.sorteo_id));
+}
+
+/** Prueba chi-cuadrado de uniformidad para 10 grupos (terminaciones o decenas). */
+export function pruebaDigitos(cuentas) {
+  const n = cuentas.reduce((a, b) => a + b, 0);
+  const esperado = n / 10;
+  const chi2 = esperado ? cuentas.reduce((a, o) => a + (o - esperado) ** 2 / esperado, 0) : 0;
+  return { n, esperado, chi2, p: esperado ? pChi2(chi2, 9) : 1 };
 }

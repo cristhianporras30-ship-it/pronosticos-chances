@@ -1,7 +1,7 @@
-import { crearStore, PinError } from './store.js?v=20261207b';
-import * as L from './logic.js?v=20261207b';
-import { leerArchivoJaladeras } from './excel.js?v=20261207b';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261207b';
+import { crearStore, PinError } from './store.js?v=20261214a';
+import * as L from './logic.js?v=20261214a';
+import { leerArchivoJaladeras } from './excel.js?v=20261214a';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261214a';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -44,7 +44,7 @@ const pref = {
 };
 
 // ================================================================ Estado
-const VISTAS = ['hoy', 'gordo', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
+const VISTAS = ['hoy', 'region', 'gordo', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
 const vistaHash = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'hoy'; };
 
 const state = {
@@ -63,6 +63,12 @@ const state = {
   sync: null, sincronizando: false,
   modelos: new Map(),
   gordo: null, gordoA: null, gordoErr: null, gordoCargando: false, iaPensando: false,
+  // Honduras y El Salvador
+  region: {
+    cod: pref.get('region') === 'SV' ? 'SV' : 'HN', sub: 'pronostico', rango: 90, verDias: 14,
+    filas: null, sync: null, soloNube: false, err: null, sincronizando: false,
+    datos: new Map(), sel: { HN: null, SV: null },
+  },
 };
 let store;
 const view = $('#view');
@@ -70,7 +76,10 @@ const view = $('#view');
 // ================================================================ Datos
 async function recargar() {
   try {
-    const [d, sync] = await Promise.all([store.cargarTodo(), store.ultimaSync().catch(() => state.sync)]);
+    const [d, sync, reg] = await Promise.all([
+      store.cargarTodo(), store.ultimaSync().catch(() => state.sync),
+      store.cargarRegion().catch((e) => { state.region.err = e.message; return null; }),
+    ]);
     state.sync = sync;
     state.sorteos = d.sorteos;
     state.resultados = d.resultados;
@@ -78,6 +87,8 @@ async function recargar() {
     state.resIdx = L.indexarResultados(d.resultados);
     state.ev = L.evaluarTodo(d.sorteos, d.resultados, state.resIdx, d.jal);
     state.modelos = new Map();
+    if (reg) { state.region.filas = reg.filas; state.region.sync = reg.sync; state.region.soloNube = !!reg.soloNube; state.region.err = null; }
+    procesarRegion();
     state.error = null;
   } catch (e) {
     console.error(e);
@@ -87,7 +98,16 @@ async function recargar() {
   render();
 }
 const activos = () => state.sorteos.filter((s) => s.activo).sort((a, b) => a.hora.localeCompare(b.hora));
-const resDe = (fecha, id) => state.resIdx.get(L.claveRes(fecha, id)) || null;
+/** Contexto de datos de la cadena principal (CR/Nica); la región usa ctxRegion(). */
+const CTX_MAIN = {
+  tipo: 'main', actSel: 'sel', form: 'resultado', actBorrar: 'borrarRes',
+  get sorteos() { return state.sorteos; },
+  get resIdx() { return state.resIdx; },
+  get ev() { return state.ev; },
+  get selId() { return state.selId; },
+  modelo: (f) => modeloPara(f),
+};
+const resDe = (fecha, id, ctx = CTX_MAIN) => ctx.resIdx.get(L.claveRes(fecha, id)) || null;
 const sorteoPorId = (id) => state.sorteos.find((s) => s.id === id);
 /** De dónde salió un resultado (solo para los cargados por el sistema; no se muestran nombres). */
 const origen = (r) => (/^Auto/.test(r.autor || '') ? 'Cargado automáticamente' : r.autor === 'Carga histórica' ? 'Carga histórica' : '');
@@ -111,7 +131,7 @@ function render() {
   let html;
   if (state.cargando) html = renderCargando();
   else if (state.error) html = renderError();
-  else html = { hoy: renderHoy, gordo: renderGordo, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
+  else html = { hoy: renderHoy, region: renderRegion, gordo: renderGordo, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
   view.innerHTML = html;
 
   if (keep) {
@@ -129,8 +149,8 @@ function renderError() {
 }
 
 // ================================================================ Vista: HOY
-function estadoSorteo(s, fecha) {
-  const r = resDe(fecha, s.id);
+function estadoSorteo(s, fecha, ctx = CTX_MAIN) {
+  const r = resDe(fecha, s.id, ctx);
   if (r) return { tipo: 'hecho', r };
   const min = L.minutosPara(fecha, s.hora);
   return min > 0 ? { tipo: 'futuro', min } : { tipo: 'esperando', min };
@@ -182,7 +202,8 @@ function renderDayBar() {
 }
 
 /** Nombre corto del país para las etiquetas. */
-const corto = (pais) => (pais === 'Costa Rica' ? 'CR' : pais === 'Nicaragua' ? 'Nica' : pais);
+const CORTOS = { 'Costa Rica': 'CR', Nicaragua: 'Nica', Honduras: 'HN', 'El Salvador': 'SV' };
+const corto = (pais) => CORTOS[pais] || pais;
 
 /** Una sola cadena con todos los sorteos del día en orden de hora. */
 function renderCadena(proxId) {
@@ -198,19 +219,19 @@ function renderCadena(proxId) {
   </div>`;
 }
 
-function renderPill(s, esProx) {
+function renderPill(s, esProx, ctx = CTX_MAIN) {
   const f = state.fecha;
-  const st = estadoSorteo(s, f);
-  const ev = st.r ? state.ev.get(st.r.id) : null;
+  const st = estadoSorteo(s, f, ctx);
+  const ev = st.r ? ctx.ev.get(st.r.id) : null;
   const cls = ['pill', st.tipo];
-  if (s.id === state.selId) cls.push('sel');
+  if (s.id === ctx.selId) cls.push('sel');
   if (esProx) cls.push('prox');
   if (ev?.acierto) cls.push('hit');
   let txt;
   if (st.tipo === 'hecho') txt = ev?.acierto ? `${I('check')} Acierto` : ev ? 'Sin acierto' : 'Registrado';
   else if (st.tipo === 'futuro') txt = f === L.hoyISO() ? `${I('clock')} en ${L.fmtFalta(st.min)}` : 'Programado';
   else txt = 'Por registrar';
-  return `<button class="${cls.join(' ')}" style="--c:${s.color}" data-act="sel" data-id="${s.id}" aria-pressed="${s.id === state.selId}">
+  return `<button class="${cls.join(' ')}" style="--c:${s.color}" data-act="${ctx.actSel}" data-id="${s.id}" aria-pressed="${s.id === ctx.selId}">
     ${ev?.acierto ? `<span class="hit-mark">${I('check')}</span>` : ''}
     <span class="pill-pais"><i></i>${esc(corto(s.pais))}</span>
     <span class="pill-time">${L.fmtHora(s.hora)}</span>
@@ -220,13 +241,13 @@ function renderPill(s, esProx) {
   </button>`;
 }
 
-function renderDetalle(s) {
+function renderDetalle(s, ctx = CTX_MAIN) {
   const f = state.fecha;
-  const grupos = L.fuentesDe(s, f, state.sorteos, state.resIdx);
+  const grupos = L.fuentesDe(s, f, ctx.sorteos, ctx.resIdx);
   const p = L.pronostico(grupos, state.jal);
-  const pe = p.conLista ? L.pronosticoEstadistico(p, modeloPara(f), s.pais, f) : null;
-  const r = resDe(f, s.id);
-  const st = estadoSorteo(s, f);
+  const pe = p.conLista ? L.pronosticoEstadistico(p, ctx.modelo(f), s.pais, f) : null;
+  const r = resDe(f, s.id, ctx);
+  const st = estadoSorteo(s, f, ctx);
   let estado;
   if (st.tipo === 'hecho') estado = `${I('check')} Ya jugó`;
   else if (st.tipo === 'futuro') estado = f === L.hoyISO() ? `${I('clock')} Juega en ${L.fmtFalta(st.min)}` : `${I('clock')} Programado`;
@@ -239,19 +260,19 @@ function renderDetalle(s) {
         <h2>${esc(s.pais)} <span class="accent">${L.fmtHora(s.hora)}</span></h2>
         <div class="status-line"><span>${L.fmtFecha(f, true)}</span><span class="dot-sep"></span><span class="row" style="gap:6px">${estado}</span></div>
       </div>
-      ${renderResultado(s, r, p)}
+      ${renderResultado(s, r, p, ctx)}
     </header>
     <div class="detail-body">
       <div class="panel">
         <div class="panel-head"><h3>Sorteos anteriores y su jaladera</h3><span class="hint">Toca un número para ver en qué listas aparece</span></div>
         ${grupos.map((g) => renderGrupo(g, p, r)).join('')}
       </div>
-      <aside class="panel picks">${renderPicks(p, r, pe, f)}</aside>
+      <aside class="panel picks">${renderPicks(p, r, pe, f, ctx)}</aside>
     </div>
   </section>`;
 }
 
-function renderResultado(s, r, p) {
+function renderResultado(s, r, p, ctx = CTX_MAIN) {
   const f = state.fecha;
   if (r && !state.editando) {
     const c = p.map.get(r.numero);
@@ -266,13 +287,13 @@ function renderResultado(s, r, p) {
         ${origen(r) ? `<small>${esc(origen(r))}</small>` : ''}
         <div class="row">
           <button class="btn btn-ghost btn-sm" data-act="editarRes">${I('edit')} Cambiar</button>
-          <button class="btn btn-ghost btn-sm danger" data-act="borrarRes" data-id="${r.id}">${I('trash')} Borrar</button>
+          <button class="btn btn-ghost btn-sm danger" data-act="${ctx.actBorrar}" data-id="${r.id}">${I('trash')} Borrar</button>
         </div>
       </div>
     </div>`;
   }
   if (f > L.hoyISO()) return `<div class="result-box"><div class="result-meta"><span class="eyebrow">Resultado</span><span class="muted">Este sorteo aún no se juega</span></div></div>`;
-  return `<form class="result-form" data-form="resultado" data-id="${s.id}">
+  return `<form class="result-form" data-form="${ctx.form}" data-id="${s.id}">
     <label class="eyebrow" for="numInput">${r ? 'Corregir el número' : '¿Qué número salió?'}</label>
     <div class="row">
       <input id="numInput" class="num-input" inputmode="numeric" maxlength="2" placeholder="00" autocomplete="off" value="${r ? r.numero : ''}" aria-label="Número ganador">
@@ -311,7 +332,7 @@ function renderGrupo(g, p, r) {
   </div>`;
 }
 
-function renderPicks(p, r, pe, f) {
+function renderPicks(p, r, pe, f, ctx = CTX_MAIN) {
   if (!hayJaladeras()) {
     return `<div class="empty">${I('upload')}<strong>Sin lista de jaladeras</strong><p>Importa tu Excel para ver el pronóstico.</p>
       <button class="btn btn-primary" data-act="importar">Importar Excel</button></div>`;
@@ -323,7 +344,7 @@ function renderPicks(p, r, pe, f) {
     return `<div class="empty">${I('info')}<strong>Sin números para sugerir</strong><p>Los números anteriores no tienen jaladera cargada.</p></div>`;
   }
   const top = pe.top;
-  const m = modeloPara(f);
+  const m = ctx.modelo(f);
   const celda = L.celdaJal(top);
   const enListas = top.de.map((fi) => {
     const fu = p.fuentes[fi];
@@ -516,6 +537,290 @@ function renderStats() {
     </div>`;
 }
 
+// ================================================================ Vista: HONDURAS Y EL SALVADOR
+/** Arma los datos de cada país (al cargar o cuando cambian las jaladeras). */
+function procesarRegion() {
+  const R = state.region;
+  R.datos = new Map();
+  if (!R.filas) return;
+  for (const cod of Object.keys(L.REGION)) {
+    const sorteos = L.sorteosRegion(cod);
+    const resultados = L.resultadosRegion(R.filas, cod);
+    const resIdx = L.indexarResultados(resultados);
+    R.datos.set(cod, { sorteos, resultados, resIdx, ev: L.evaluarTodo(sorteos, resultados, resIdx, state.jal), modelos: new Map() });
+  }
+}
+/** Contexto de datos de un país de la región (misma forma que CTX_MAIN). */
+function ctxRegion(cod = state.region.cod) {
+  const d = state.region.datos.get(cod);
+  if (!d) return null;
+  return {
+    tipo: 'region', cod, actSel: 'regSel', form: 'resultadoRegion', actBorrar: 'borrarResRegion',
+    sorteos: d.sorteos, resultados: d.resultados, resIdx: d.resIdx, ev: d.ev, selId: state.region.sel[cod],
+    modelo: (f) => {
+      if (!d.modelos.has(f)) d.modelos.set(f, L.entrenarModelo(d.sorteos, d.resultados, d.resIdx, state.jal, f));
+      return d.modelos.get(f);
+    },
+  };
+}
+function seleccionDe(ctx) {
+  const f = state.fecha;
+  const sinRes = ctx.sorteos.filter((s) => !resDe(f, s.id, ctx));
+  if (f === L.hoyISO()) return sinRes.find((s) => L.minutosPara(f, s.hora) > -180) || sinRes[0] || ctx.sorteos.at(-1);
+  return sinRes[0] || ctx.sorteos[0];
+}
+const limpiarSeleccion = () => { state.selId = null; state.region.sel = { HN: null, SV: null }; };
+
+function renderRegion() {
+  const R = state.region;
+  const head = `<div class="page-head"><div><h1>Honduras y El Salvador</h1>
+    <p>La Diaria: resultados automáticos, los números que más salen y el pronóstico con tu jaladera.</p></div></div>`;
+  if (R.soloNube) return head + `<div class="empty">${I('info')}<strong>Disponible solo en modo nube</strong><p>Los resultados de Honduras y El Salvador se cargan desde el servidor.</p></div>`;
+  if (!R.filas) {
+    return head + (R.err ? `<div class="empty">${I('alert')}<strong>No se pudieron cargar los resultados</strong><p>${esc(R.err)}</p><button class="btn btn-primary" data-act="reintentar">Reintentar</button></div>`
+      : `<div class="loading"><div class="balls">${ball('1', 'md')}${ball('5', 'md')}${ball('9', 'md')}</div><p>Cargando La Diaria…</p></div>`);
+  }
+  const ctx = ctxRegion();
+  const paises = Object.values(L.REGION).map((r) => {
+    const d = R.datos.get(r.cod);
+    const ult = d.resultados.at(-1);
+    const on = r.cod === R.cod;
+    return `<button class="reg-pais${on ? ' on' : ''}" style="--c:${r.color}" data-act="regPais" data-v="${r.cod}" role="tab" aria-selected="${on}">
+      <span class="rp-cod">${r.cod}</span>
+      <span class="rp-txt"><b>${r.nombre}</b><small>${r.horas.map(L.fmtHora).join(' · ')}</small></span>
+      ${ult ? `<span class="rp-ult" data-tip="Último: ${L.fmtHora(ult.sorteo_id.slice(3))} · ${L.fmtFecha(ult.fecha)}">${ball(ult.numero, 'sm', '', `--c:${r.color}`)}</span>` : ''}
+    </button>`;
+  }).join('');
+  const subs = [['pronostico', 'Pronóstico', 'spark'], ['estadisticas', 'Estadísticas', 'chart'], ['resultados', 'Resultados', 'cal']];
+  const u = R.sync;
+  const body = { pronostico: renderRegionPronostico, estadisticas: renderRegionStats, resultados: renderRegionResultados }[R.sub](ctx);
+  return `${head}
+    <div class="reg-paises" role="tablist" aria-label="País">${paises}</div>
+    <div class="reg-bar" style="--c:${L.REGION[R.cod].color}">
+      <div class="seg" role="group" aria-label="Sección">${subs.map(([v, t, ic]) => `<button class="${R.sub === v ? 'on' : ''}" data-act="regSub" data-v="${v}">${I(ic)}<span>${t}</span></button>`).join('')}</div>
+      <span class="reg-sync"><span class="pulse-dot"></span><span>${u ? `Revisado ${haceCuanto(u.created_at)}` : 'Carga automática'}</span>
+        <button class="icon-btn icon-btn-sm" data-act="regSync" aria-label="Buscar resultados ahora" data-tip="Buscar resultados ahora" ${R.sincronizando ? 'disabled' : ''}>${I('refresh', R.sincronizando ? 'spin' : '')}</button></span>
+    </div>
+    ${body}`;
+}
+
+function renderRegionPronostico(ctx) {
+  const R = state.region;
+  if (!R.sel[ctx.cod] || !ctx.sorteos.some((s) => s.id === R.sel[ctx.cod])) R.sel[ctx.cod] = seleccionDe(ctx)?.id;
+  ctx.selId = R.sel[ctx.cod];
+  const sel = ctx.sorteos.find((s) => s.id === ctx.selId);
+  const hoy = L.hoyISO();
+  const prox = state.fecha === hoy ? ctx.sorteos.find((s) => !resDe(hoy, s.id, ctx) && L.minutosPara(hoy, s.hora) > 0) : null;
+  const hechos = ctx.sorteos.filter((s) => resDe(state.fecha, s.id, ctx)).length;
+  return `${renderDayBar()}
+    ${!hayJaladeras() ? `<div class="alert">${I('upload')}<div class="alert-text"><strong>Falta cargar la lista de jaladeras</strong>
+      <span class="muted">Importa tu Excel para ver los números probables.</span></div>
+      <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button></div>` : ''}
+    <section class="chains"><div class="chain chain-reg">
+      <div class="chain-head"><h3>Cadena de ${esc(L.REGION[ctx.cod].nombre)}</h3>
+        <span class="chain-meta">${hechos} de ${ctx.sorteos.length} registrados</span></div>
+      <div class="chain-track" style="--n:${ctx.sorteos.length}">${ctx.sorteos.map((s) => renderPill(s, s.id === prox?.id, ctx)).join('')}</div>
+      <p class="chain-nota">${I('info')}<span>El primer sorteo se pronostica con los del día anterior y los demás con los anteriores del mismo día, usando la misma jaladera del grupo.</span></p>
+    </div></section>
+    ${sel ? renderDetalle(sel, ctx) : ''}`;
+}
+
+function renderRegionStats(ctx) {
+  const R = state.region, hoy = L.hoyISO(), rango = R.rango;
+  const nombre = L.REGION[ctx.cod].nombre;
+  const desde = rango ? L.addDias(hoy, -(rango - 1)) : '0000-00-00';
+  const res = ctx.resultados.filter((r) => r.fecha >= desde && r.fecha <= hoy);
+  const seg = `<div class="seg seg-sm" role="group" aria-label="Periodo">${[[30, '30 días'], [90, '90 días'], [0, 'Todo']].map(([v, t]) =>
+    `<button class="${rango === v ? 'on' : ''}" data-act="regRango" data-v="${v}">${t}</button>`).join('')}</div>`;
+  if (!res.length) return `<div class="reg-tools">${seg}</div><div class="empty">${I('chart')}<strong>Sin resultados en este periodo</strong></div>`;
+
+  // Frecuencias y atraso (en sorteos) con todo el historial
+  const freq = Array(100).fill(0);
+  for (const r of res) freq[+r.numero]++;
+  const total = ctx.resultados.length, ultIdx = Array(100).fill(-1), ultFecha = Array(100).fill(null);
+  ctx.resultados.forEach((r, i) => { ultIdx[+r.numero] = i; ultFecha[+r.numero] = r.fecha; });
+  const atraso = ultIdx.map((i) => (i < 0 ? null : total - 1 - i));
+  const max = Math.max(1, ...freq);
+  const esperado = res.length / 100;
+  const orden = freq.map((c, i) => ({ n: L.pad2(i), c, a: atraso[i] })).sort((a, b) => b.c - a.c || (a.a ?? 1e9) - (b.a ?? 1e9) || a.n.localeCompare(b.n));
+  const top = orden.slice(0, 10);
+  const frios = freq.map((c, i) => ({ n: L.pad2(i), a: atraso[i] })).sort((a, b) => (b.a ?? 1e9) - (a.a ?? 1e9) || a.n.localeCompare(b.n)).slice(0, 8);
+  const nunca = freq.filter((c) => c === 0).length;
+
+  // Jaladera
+  const evs = res.map((r) => ctx.ev.get(r.id)).filter(Boolean);
+  const aciertos = evs.filter((e) => e.acierto).length;
+  const promLista = evs.length ? evs.reduce((a, e) => a + e.total, 0) / evs.length : 0;
+
+  // Dígitos
+  const term = Array(10).fill(0), dec = Array(10).fill(0);
+  for (const r of res) { term[+r.numero[1]]++; dec[+r.numero[0]]++; }
+  const tT = L.pruebaDigitos(term), tD = L.pruebaDigitos(dec);
+  const azar = tT.p > 0.05 && tD.p > 0.05;
+  const pares = res.filter((r) => +r.numero % 2 === 0).length, bajos = res.filter((r) => +r.numero < 50).length;
+
+  // Por horario
+  const porHora = ctx.sorteos.map((s) => {
+    const c = new Map();
+    for (const r of res) if (r.sorteo_id === s.id) c.set(r.numero, (c.get(r.numero) || 0) + 1);
+    const n = [...c.values()].reduce((a, b) => a + b, 0);
+    return { s, n, top: [...c.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4) };
+  });
+  const col = L.REGION[ctx.cod].color;
+  const vez = (c) => `${c} ${c === 1 ? 'vez' : 'veces'}`;
+
+  return `
+    <div class="reg-tools"><p class="muted">${rango ? `Últimos ${rango} días` : 'Todo el historial'} · ${res.length} sorteos desde el ${L.fmtFecha(res[0].fecha)}</p>${seg}</div>
+    <div class="kpis">
+      <div class="kpi"><span>Sorteos analizados</span><strong>${res.length}</strong><small>el azar espera ${dec2(esperado)} salidas por número</small></div>
+      <div class="kpi accent"><span>El que más sale</span><strong class="kpi-ball">${ball(top[0].n, 'sm', 'gold')} ${vez(top[0].c)}</strong><small>${top[1] ? `le sigue el ${top[1].n} (${vez(top[1].c)})` : ''}</small></div>
+      <div class="kpi"><span>El más atrasado</span><strong class="kpi-ball">${ball(frios[0].n, 'sm', '', '--c:#38bdf8')} ${frios[0].a ?? '—'}</strong><small>sorteos sin salir</small></div>
+      <div class="kpi"><span>Efectividad de la jaladera</span><strong>${evs.length ? fmtPct(aciertos / evs.length) : '—'}</strong><small>${aciertos} de ${evs.length} · el azar daría ${fmtPct(promLista / 100)}</small></div>
+    </div>
+    <div class="stats-grid">
+      <div class="card">
+        <h3>${I('flame')} Los que más salen</h3>
+        <p class="sub">Top 10 en ${esc(nombre)}. La línea marca lo que daría el azar (${dec2(esperado)}).</p>
+        <div class="bars top-bars" style="--ref:${(esperado / max) * 100}%">${top.map((x, i) => `
+          <div class="bar-row" style="--c:${col}" data-tip="<b>${x.n}</b> · salió ${vez(x.c)}<br>${x.a === 0 ? 'Salió en el último sorteo' : `Hace ${x.a} sorteos`}${ultFecha[+x.n] ? ` (${L.fmtFecha(ultFecha[+x.n])})` : ''}">
+            <span class="lbl"><span class="pos">${i + 1}</span>${ball(x.n, 'xs', 'gold')}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${((x.c / max) * 100).toFixed(1)}%"></div><i class="bar-ref"></i></div>
+            <span class="val"><b>${x.c}</b></span>
+          </div>`).join('')}
+        </div>
+      </div>
+      <div class="card">
+        <h3>Todos los números</h3>
+        <p class="sub">Veces que salió cada número del 00 al 99 en el periodo${nunca ? ` · ${nunca} no han salido` : ''}.</p>
+        <div class="heat">${freq.map((c, i) => {
+          const p = c ? Math.round(18 + (c / max) * 82) : 0, n = L.pad2(i);
+          return `<span class="heat-cell ${p > 55 ? 'dark' : ''}" style="--p:${p}%"
+            data-tip="<b>${n}</b> · salió ${vez(c)}${atraso[i] !== null ? `<br>Hace ${atraso[i]} sorteos` : '<br>Nunca ha salido'}">${n}</span>`;
+        }).join('')}</div>
+        <div class="heat-scale"><span>0</span><span class="grad"></span><span>${vez(max)}</span></div>
+      </div>
+      <div class="card">
+        <h3>Calientes y fríos</h3>
+        <p class="sub">Los que más salen en el periodo y los que llevan más sorteos sin salir.</p>
+        <div class="two-col">
+          <div><span class="eyebrow" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;color:var(--gold-2)">${I('flame')} Calientes</span>
+            <div class="rank-list">${top.slice(0, 8).map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(x.n, 'sm', 'gold')}<span class="info"><b>${x.c}</b> ${x.c === 1 ? 'vez' : 'veces'}</span></div>`).join('')}</div></div>
+          <div><span class="eyebrow" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;color:#7dd3fc">${I('snow')} Fríos</span>
+            <div class="rank-list">${frios.map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(x.n, 'sm', '', '--c:#38bdf8')}<span class="info">${x.a === null ? '<b>Nunca</b>' : `<b>${x.a}</b> sorteos`}</span></div>`).join('')}</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>${I('clock')} Por horario</h3>
+        <p class="sub">Los números que más se repiten en cada sorteo del día.</p>
+        <div class="por-hora">${porHora.map((h) => `<div class="ph-row">
+          <span class="ph-h" style="--c:${col}"><b>${L.fmtHora(h.s.hora)}</b><small>${h.n} sorteos</small></span>
+          <div class="ph-nums">${h.top.map(([n, c]) => `<span class="sig" data-tip="<b>${n}</b> a las ${L.fmtHora(h.s.hora)}: ${vez(c)}">${ball(n, 'sm', 'gold')}<small>×${c}</small></span>`).join('') || '<span class="muted">Sin datos</span>'}</div>
+        </div>`).join('')}</div>
+      </div>
+      <div class="card">
+        <h3>¿Hay algún patrón?</h3>
+        <p class="sub">Prueba chi-cuadrado contra el azar puro (si p &gt; 0,05 no hay evidencia de favoritos).</p>
+        <div class="veredicto ${azar ? 'ok' : 'warn'}">${I(azar ? 'check' : 'alert')}<p><b>${azar ? 'Se comporta como azar puro.' : 'Hay una desviación que vale la pena vigilar.'}</b>
+          Terminaciones: χ² = ${dec2(tT.chi2)}, p = ${dec2(tT.p)}. Decenas: χ² = ${dec2(tD.chi2)}, p = ${dec2(tD.p)}.</p></div>
+        <p class="nota">Pares ${pares} · impares ${res.length - pares} · bajos (00–49) ${bajos} · altos ${res.length - bajos}.</p>
+      </div>
+      <div class="card"><h3>Terminaciones</h3><p class="sub">Salidas según el último dígito.</p>${columnas(term, tT.esperado, 'Terminación', 'salidas')}</div>
+      <div class="card"><h3>Decenas</h3><p class="sub">Salidas según el primer dígito (0 = del 00 al 09).</p>${columnas(dec, tD.esperado, 'Decena', 'salidas')}</div>
+      ${hayJaladeras() ? renderCardModelo(ctx.modelo(L.addDias(hoy, 1))) : ''}
+    </div>
+    <div class="card metodo">
+      <h3>${I('info')} De dónde salen los datos</h3>
+      <ul>
+        <li><b>Resultados:</b> La Diaria de Loto ${esc(nombre)}${ctx.cod === 'SV' ? ' (sorteos de 11 AM y 9 PM)' : ' (11 AM, 3 PM y 9 PM)'}. Se cargan solos cada 10 minutos cuando dos páginas coinciden
+          (${ctx.cod === 'SV' ? 'la página oficial de Loto El Salvador y magayo' : 'DataLoto, Bolita Sabia y magayo'}); con una sola fuente se espera 20 minutos.</li>
+        <li><b>Historial:</b> todo 2026, comparado entre dos o tres páginas antes de cargarlo; donde no coincidían se usó el dato que confirmaba una tercera${ctx.cod === 'SV' ? ' o la página oficial' : ''}.</li>
+        <li><b>Pronóstico:</b> la misma jaladera y el mismo modelo del grupo, entrenados solo con los resultados de ${esc(nombre)}.</li>
+      </ul>
+    </div>`;
+}
+
+function renderRegionResultados(ctx) {
+  const R = state.region;
+  const fechas = [...new Set(ctx.resultados.map((r) => r.fecha))].sort().reverse();
+  const hoy = L.hoyISO();
+  if (fechas[0] !== hoy) fechas.unshift(hoy);
+  const ver = fechas.slice(0, R.verDias);
+  const col = L.REGION[ctx.cod].color;
+  const total = ctx.resultados.length;
+  const aciertos = ctx.resultados.filter((r) => ctx.ev.get(r.id)?.acierto).length;
+  return `
+    <div class="reg-tools"><p class="muted">${total} resultados desde el ${total ? L.fmtFecha(ctx.resultados[0].fecha) : '—'}${hayJaladeras() ? ` · <b>${aciertos}</b> estaban en la jaladera` : ''}</p></div>
+    <div class="card res-card">
+      <table class="tabla-res" style="--c:${col}">
+        <thead><tr><th>Fecha</th>${ctx.sorteos.map((s) => `<th>${L.fmtHora(s.hora)}</th>`).join('')}</tr></thead>
+        <tbody>${ver.map((f) => `<tr><td class="tr-f"><b>${L.relDia(f) || L.fmtFecha(f)}</b>${L.relDia(f) ? `<small>${L.fmtFecha(f)}</small>` : ''}</td>${ctx.sorteos.map((s) => {
+          const r = resDe(f, s.id, ctx);
+          const ev = r && ctx.ev.get(r.id);
+          if (!r) return `<td><button class="tr-cell vacio" data-act="regIr" data-f="${f}" data-id="${s.id}" aria-label="Ver ${L.fmtHora(s.hora)}">${f === hoy && L.minutosPara(f, s.hora) > 0 ? L.fmtHora(s.hora) : '—'}</button></td>`;
+          return `<td><button class="tr-cell${ev?.acierto ? ' hit' : ''}" data-act="regIr" data-f="${f}" data-id="${s.id}"
+            data-tip="<b>${r.numero}</b> · ${L.fmtHora(s.hora)} ${L.fmtFecha(f)}${ev ? `<br>${ev.acierto ? `Estaba en la jaladera${ev.count >= 2 ? ` (×${ev.count})` : ''}` : 'No estaba en la jaladera'}` : ''}">
+            ${ball(r.numero, 'sm', '', `--c:${col}`)}${ev?.acierto ? `<span class="hit-mark">${I('check')}</span>` : ''}</button></td>`;
+        }).join('')}</tr>`).join('')}</tbody>
+      </table>
+      ${fechas.length > R.verDias ? `<button class="btn btn-ghost btn-block" data-act="regMas">Ver más días</button>` : ''}
+    </div>
+    ${hayJaladeras() ? `<div class="legend"><span><i class="hit"></i> Estaba en la jaladera pronosticada</span></div>` : ''}`;
+}
+
+async function sincronizarRegion({ silencioso = false } = {}) {
+  const R = state.region;
+  if (R.sincronizando || store?.modo !== 'supabase') return;
+  R.sincronizando = true;
+  if (state.view === 'region') render();
+  try {
+    const r = await store.sincronizarRegion();
+    const n = r.insertados ?? 0;
+    if (!silencioso) {
+      if (r.reciente) toast('Se acaba de revisar; intenta de nuevo en un minuto', 'info');
+      else if (r.pendientes === 0) toast('Todo al día: no falta ningún resultado', 'ok');
+      else if (n) toast(`Se cargaron ${n} resultado${n > 1 ? 's' : ''}`, 'ok');
+      else toast('Todavía no publican los resultados pendientes', 'info');
+    }
+    await recargar();
+  } catch (e) { if (!silencioso) toast(e.message, 'error'); }
+  R.sincronizando = false;
+  if (state.view === 'region') render();
+}
+// Respaldo del cron para la región: si un sorteo debió salir hace 15+ min y no está, pedir revisión (máx. cada 5 min)
+let ultimoAutoRegion = 0;
+function autoSincronizarRegion() {
+  if (store?.modo !== 'supabase' || !state.region.filas || Date.now() - ultimoAutoRegion < 5 * 60000) return;
+  const hoy = L.hoyISO();
+  const falta = Object.keys(L.REGION).some((cod) => {
+    const c = ctxRegion(cod);
+    return c && c.sorteos.some((s) => !resDe(hoy, s.id, c) && L.minutosPara(hoy, s.hora) <= -15 && L.minutosPara(hoy, s.hora) > -180);
+  });
+  if (!falta) return;
+  ultimoAutoRegion = Date.now();
+  sincronizarRegion({ silencioso: true });
+}
+
+async function guardarResultadoRegion(form) {
+  const ctx = ctxRegion();
+  const s = ctx.sorteos.find((x) => x.id === form.dataset.id);
+  const numero = L.normNum($('#numInput', form).value);
+  if (!numero) { toast('Escribe un número del 00 al 99', 'error'); $('#numInput', form).focus(); return; }
+  const btn = $('button[type=submit]', form); btn.disabled = true;
+  try {
+    const r = await conPin((pin) => store.guardarResultadoRegion(pin, { pais: ctx.cod, hora: s.hora, fecha: state.fecha, numero }));
+    if (r === CANCEL) { btn.disabled = false; return; }
+    state.editando = false;
+    await recargar();
+    const c2 = ctxRegion();
+    const res = resDe(state.fecha, s.id, c2);
+    const ev = res && c2.ev.get(res.id);
+    if (ev?.acierto) { celebrar(); toast(`¡Pegó! El ${numero} estaba en la lista${ev.count >= 2 ? ` (en ${ev.count} jaladeras)` : ''}`, 'win'); }
+    else toast(`Guardado: ${s.pais} ${L.fmtHora(s.hora)} → ${numero}`, 'ok');
+    const i = c2.sorteos.findIndex((x) => x.id === s.id);
+    if (i >= 0 && i < c2.sorteos.length - 1) { state.region.sel[c2.cod] = c2.sorteos[i + 1].id; render(); }
+  } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+}
+
 // ================================================================ Vista: GORDO NAVIDEÑO
 const GORDO_MS = Date.parse(`${GORDO_2026.fecha}T${GORDO_2026.hora}:00-06:00`);
 const pct = (x, d = 2) => `${(x * 100).toFixed(d).replace('.', ',')}%`;
@@ -558,11 +863,11 @@ function htmlCuenta() {
 }
 
 /** Columnas de 0 a 9 con la línea de lo esperado por azar. */
-function columnas(valores, esperado, rotulo) {
+function columnas(valores, esperado, rotulo, unidad = 'premios') {
   const max = Math.max(...valores, esperado) * 1.15;
   return `<div class="cols" role="img" aria-label="${esc(rotulo)}">
     <div class="cols-ref" style="--f:${esperado / max}"></div>
-    ${valores.map((v, d) => `<div class="col" data-tip="<b>${rotulo} ${d}</b><br>${v} premios · esperado ${dec2(esperado)}">
+    ${valores.map((v, d) => `<div class="col" data-tip="<b>${rotulo} ${d}</b><br>${v} ${unidad} · esperado ${dec2(esperado)}">
       <span class="col-v">${v}</span><div class="col-bar" style="height:${(v / max) * 100}%"></div><span class="col-l">${d}</span></div>`).join('')}
   </div>
   <div class="legend"><span><i class="ref-sw"></i>Esperado si fuera azar puro: ${dec2(esperado)} por dígito</span></div>`;
@@ -701,8 +1006,7 @@ function renderGordo() {
   </div>`;
 }
 
-function renderCardModelo() {
-  const m = modeloPara(L.addDias(L.hoyISO(), 1));
+function renderCardModelo(m = modeloPara(L.addDias(L.hoyISO(), 1))) {
   const fila = (nombre, x) => `<tr><td>${esc(nombre)}</td><td><b>${x.salidas}</b></td><td>${x.esperadas.toFixed(1).replace('.', ',')}</td>
     <td><span class="ef ${x.efecto > 1.02 ? 'up' : x.efecto < 0.98 ? 'down' : ''}">${fmtEf(x.efecto)}</span></td></tr>`;
   const rango = (k) => (k === 'fuera' ? 99 : +k[0] * 3 + ['arriba', 'medio', 'abajo'].indexOf(k.split('|')[1] || ''));
@@ -1162,6 +1466,7 @@ function irVista(v) {
   if (!VISTAS.includes(v)) return;
   state.view = v;
   if (v === 'gordo') cargarGordo();
+  if (v === 'region') autoSincronizarRegion();
   if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
   render();
   scrollTo({ top: 0 });
@@ -1170,8 +1475,8 @@ function irVista(v) {
 const ACCIONES = {
   reintentar: () => { state.cargando = true; render(); recargar(); },
   sel: (b) => { state.selId = b.dataset.id; state.editando = false; state.hl = null; render(); },
-  dia: (b) => { state.fecha = L.addDias(state.fecha, +b.dataset.d); state.selId = null; state.editando = false; state.hl = null; render(); },
-  irHoy: () => { state.fecha = L.hoyISO(); state.selId = null; state.editando = false; render(); },
+  dia: (b) => { state.fecha = L.addDias(state.fecha, +b.dataset.d); limpiarSeleccion(); state.editando = false; state.hl = null; render(); },
+  irHoy: () => { state.fecha = L.hoyISO(); limpiarSeleccion(); state.editando = false; render(); },
   calendario: () => { const i = $('#fechaInput'); try { i.showPicker(); } catch { i.focus(); i.click(); } },
   hl: (b) => resaltar(b.dataset.n),
   editarRes: () => { state.editando = true; render(); setTimeout(() => $('#numInput')?.select(), 0); },
@@ -1213,10 +1518,29 @@ const ACCIONES = {
   sincronizar: () => sincronizar(),
   gordoIA: () => pedirOpinion(true),
   gordoRecargar: () => cargarGordo(true),
+  // Honduras y El Salvador
+  regPais: (b) => { state.region.cod = b.dataset.v; pref.set('region', b.dataset.v); state.editando = false; state.hl = null; render(); },
+  regSub: (b) => { state.region.sub = b.dataset.v; state.editando = false; render(); },
+  regSel: (b) => { state.region.sel[state.region.cod] = b.dataset.id; state.editando = false; state.hl = null; render(); },
+  regRango: (b) => { state.region.rango = +b.dataset.v; render(); },
+  regMas: () => { state.region.verDias += 14; render(); },
+  regIr: (b) => {
+    state.fecha = b.dataset.f; state.region.sel[state.region.cod] = b.dataset.id;
+    state.region.sub = 'pronostico'; state.editando = false; render(); scrollTo({ top: 0 });
+  },
+  regSync: () => sincronizarRegion(),
+  borrarResRegion: async (b) => {
+    const r = state.region.filas?.find((x) => x.id === b.dataset.id);
+    if (!r) return;
+    if (!(await confirmar({ titulo: `¿Borrar el ${r.numero}?`, texto: `Se borra el resultado de ${esc(L.REGION[r.pais].nombre)} ${L.fmtHora(r.hora)} del ${L.fmtFecha(r.fecha)}. La carga automática lo volverá a buscar.` }))) return;
+    try { if ((await conPin((pin) => store.borrarResultadoRegion(pin, r.id))) !== CANCEL) { toast('Resultado borrado', 'ok'); await recargar(); } }
+    catch (e) { toast(e.message, 'error'); }
+  },
 };
 
 const FORMS = {
   resultado: guardarResultado,
+  resultadoRegion: guardarResultadoRegion,
 };
 
 // ================================================================ Eventos
@@ -1236,7 +1560,7 @@ document.addEventListener('submit', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'fechaInput' && e.target.value) {
-    state.fecha = e.target.value; state.selId = null; state.editando = false; render();
+    state.fecha = e.target.value; limpiarSeleccion(); state.editando = false; render();
   }
   if (e.target.id === 'fileIn' && e.target.files[0]) importarArchivo(e.target.files[0]);
 });
@@ -1272,12 +1596,13 @@ addEventListener('dragover', (e) => { if (state.view === 'jaladeras') e.preventD
 let diaActual = L.hoyISO();
 setInterval(() => {
   const hoy = L.hoyISO();
-  if (hoy !== diaActual) { if (state.fecha === diaActual) { state.fecha = hoy; state.selId = null; } diaActual = hoy; }
+  if (hoy !== diaActual) { if (state.fecha === diaActual) { state.fecha = hoy; limpiarSeleccion(); } diaActual = hoy; }
   const ae = document.activeElement;
   const escribiendo = ae && /INPUT|TEXTAREA/.test(ae.tagName) && view.contains(ae);
-  if ((state.view === 'hoy' || state.view === 'ajustes') && !modalAbierto() && !escribiendo) render();
+  if (['hoy', 'ajustes', 'region'].includes(state.view) && !modalAbierto() && !escribiendo) render();
   const cd = $('#gordoCuenta'); if (cd) cd.innerHTML = htmlCuenta();
   autoSincronizar();
+  autoSincronizarRegion();
 }, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && store) recargar(); });
 
@@ -1300,4 +1625,5 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   store.suscribir(recargar);
   if (state.view === 'gordo') cargarGordo();
   autoSincronizar();
+  autoSincronizarRegion();
 })();

@@ -379,3 +379,75 @@ from generate_series(0, 99) n
 on conflict (numero) do nothing;
 -- Cada diciembre: sumar el nuevo número (update gordo_frecuencia set veces = veces + 1 ...; update ... set hasta = <año>)
 -- e insertar la fila en gordo_historico.
+
+-- =====================================================================
+--  Honduras y El Salvador (La Diaria) · aparte de la cadena principal
+-- =====================================================================
+create table if not exists public.region_resultados (
+  id         uuid primary key default gen_random_uuid(),
+  pais       text not null check (pais in ('HN', 'SV')),
+  hora       text not null check (hora ~ '^[0-9]{2}:[0-9]{2}$'),
+  fecha      date not null,
+  numero     text not null check (numero ~ '^[0-9]{2}$'),
+  autor      text check (autor is null or length(autor) <= 60),
+  created_at timestamptz not null default now(),
+  unique (pais, hora, fecha),
+  check ((pais = 'HN' and hora in ('11:00', '15:00', '21:00')) or (pais = 'SV' and hora in ('11:00', '21:00')))
+);
+create index if not exists region_resultados_fecha_idx on public.region_resultados (fecha);
+alter table public.region_resultados enable row level security;
+create policy "lectura publica region_resultados" on public.region_resultados for select to anon, authenticated using (true);
+
+create table if not exists public.region_sync_log (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  insertados int not null default 0,
+  detalle jsonb not null default '{}'::jsonb,
+  errores jsonb not null default '[]'::jsonb
+);
+create index if not exists region_sync_log_created_idx on public.region_sync_log (created_at desc);
+alter table public.region_sync_log enable row level security;
+create policy "lectura publica region_sync_log" on public.region_sync_log for select to anon, authenticated using (true);
+
+create or replace function public.guardar_resultado_region(
+  p_pin text, p_pais text, p_hora text, p_fecha date, p_numero text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r public.region_resultados; e text := privado.revisar_pin(p_pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  insert into public.region_resultados (pais, hora, fecha, numero, autor)
+  values (p_pais, p_hora, p_fecha, p_numero, 'Manual')
+  on conflict (pais, hora, fecha) do update
+    set numero = excluded.numero, autor = excluded.autor, created_at = now()
+  returning * into r;
+  return jsonb_build_object('ok', true, 'data', to_jsonb(r));
+end;
+$$;
+
+create or replace function public.borrar_resultado_region(p_pin text, p_id uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  delete from public.region_resultados where id = p_id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke execute on function public.guardar_resultado_region(text, text, text, date, text), public.borrar_resultado_region(text, uuid) from public;
+grant execute on function public.guardar_resultado_region(text, text, text, date, text), public.borrar_resultado_region(text, uuid) to anon, authenticated;
+
+alter publication supabase_realtime add table public.region_resultados;
+
+-- Carga automática (supabase/functions/sync-region): cada 10 min, 5 min después de la de CR/Nica
+select cron.schedule(
+  'sync-region',
+  '5-55/10 17-23,0-4 * * *',
+  $$ select net.http_post(
+       url := 'https://<PROYECTO>.supabase.co/functions/v1/sync-region',
+       headers := '{"Content-Type":"application/json","apikey":"<PUBLISHABLE_KEY>"}'::jsonb,
+       body := '{}'::jsonb,
+       timeout_milliseconds := 60000
+     ); $$
+);
+-- El historial de 2026 se cargó aparte (comparado entre fuentes); la función solo agrega lo nuevo.

@@ -1,6 +1,6 @@
 // Capa de datos: Supabase (compartido) o localStorage (modo local / demo).
-import { CONFIG } from './config.js?v=20261207b';
-import { normHora } from './logic.js?v=20261207b';
+import { CONFIG } from './config.js?v=20261214a';
+import { normHora } from './logic.js?v=20261214a';
 
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
 
@@ -131,11 +131,40 @@ class SupaStore {
     return j;
   }
 
+  /** Resultados de La Diaria de Honduras y El Salvador, y la última revisión automática. */
+  async cargarRegion() {
+    const filas = [];
+    const paso = 1000;
+    for (let desde = 0; ; desde += paso) {
+      const { data, error } = await this.sb.from('region_resultados').select('id,pais,hora,fecha,numero,autor,created_at')
+        .order('fecha').order('id').range(desde, desde + paso - 1);
+      if (error) throw this._err(error);
+      filas.push(...data);
+      if (data.length < paso) break;
+    }
+    const { data: log } = await this.sb.from('region_sync_log').select('*').order('created_at', { ascending: false }).limit(1);
+    return { filas, sync: log?.[0] || null };
+  }
+  async sincronizarRegion() {
+    const r = await fetch(`${CONFIG.supabaseUrl}/functions/v1/sync-region`, {
+      method: 'POST',
+      headers: { apikey: CONFIG.supabaseKey, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || `No se pudo revisar (HTTP ${r.status})`);
+    return j;
+  }
+  guardarResultadoRegion(pin, { pais, hora, fecha, numero }) {
+    return this._rpc('guardar_resultado_region', { p_pin: pin, p_pais: pais, p_hora: hora, p_fecha: fecha, p_numero: numero });
+  }
+  borrarResultadoRegion(pin, id) { return this._rpc('borrar_resultado_region', { p_pin: pin, p_id: id }); }
+
   suscribir(cb) {
     let t;
     const aviso = () => { clearTimeout(t); t = setTimeout(cb, 250); };
     const ch = this.sb.channel('cambios');
-    for (const table of ['resultados', 'sorteos', 'jaladeras']) {
+    for (const table of ['resultados', 'sorteos', 'jaladeras', 'region_resultados']) {
       ch.on('postgres_changes', { event: '*', schema: 'public', table }, aviso);
     }
     ch.subscribe();
@@ -200,6 +229,10 @@ class LocalStore {
   async sincronizar() { throw new Error('La carga automática solo funciona en modo nube'); }
   async cargarGordo() { throw new Error('El Gordo Navideño solo está disponible en modo nube'); }
   async opinionIA() { throw new Error('La IA solo está disponible en modo nube'); }
+  async cargarRegion() { return { filas: [], sync: null, soloNube: true }; }
+  async sincronizarRegion() { throw new Error('La carga automática solo funciona en modo nube'); }
+  async guardarResultadoRegion() { throw new Error('Honduras y El Salvador solo están disponibles en modo nube'); }
+  async borrarResultadoRegion() { throw new Error('Honduras y El Salvador solo están disponibles en modo nube'); }
   suscribir(cb) {
     const h = (e) => { if (e.key === LS_KEY) { try { this.d = JSON.parse(e.newValue); } catch { /* */ } cb(); } };
     addEventListener('storage', h);
