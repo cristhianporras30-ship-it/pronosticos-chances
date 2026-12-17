@@ -1,6 +1,6 @@
 // Capa de datos: Supabase (compartido) o localStorage (modo local / demo).
-import { CONFIG } from './config.js?v=20261214a';
-import { normHora } from './logic.js?v=20261214a';
+import { CONFIG } from './config.js?v=20261216a';
+import { normHora } from './logic.js?v=20261216a';
 
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
 
@@ -160,11 +160,44 @@ class SupaStore {
   }
   borrarResultadoRegion(pin, id) { return this._rpc('borrar_resultado_region', { p_pin: pin, p_id: id }); }
 
+  /** Lotto de la JPS: sorteos, sugerencias congeladas y la última revisión automática. */
+  async cargarLotto() {
+    const sorteos = [];
+    const paso = 1000;
+    for (let desde = 0; ; desde += paso) {
+      const { data, error } = await this.sb.from('lotto_resultados').select('sorteo,fecha,numeros,revancha,premios,autor')
+        .order('sorteo').range(desde, desde + paso - 1);
+      if (error) throw this._err(error);
+      sorteos.push(...data);
+      if (data.length < paso) break;
+    }
+    const [{ data: sug, error: e2 }, { data: log }] = await Promise.all([
+      this.sb.from('lotto_sugerencias').select('sorteo,fecha,secuencias,modelo,created_at').order('sorteo'),
+      this.sb.from('lotto_sync_log').select('*').order('created_at', { ascending: false }).limit(1),
+    ]);
+    if (e2) throw this._err(e2);
+    return { sorteos, sugerencias: sug, sync: log?.[0] || null };
+  }
+  async sincronizarLotto() {
+    const r = await fetch(`${CONFIG.supabaseUrl}/functions/v1/sync-lotto`, {
+      method: 'POST',
+      headers: { apikey: CONFIG.supabaseKey, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || `No se pudo revisar (HTTP ${r.status})`);
+    return j;
+  }
+  guardarResultadoLotto(pin, { sorteo, fecha, numeros, revancha }) {
+    return this._rpc('guardar_resultado_lotto', { p_pin: pin, p_sorteo: sorteo, p_fecha: fecha, p_numeros: numeros, p_revancha: revancha });
+  }
+  borrarResultadoLotto(pin, sorteo) { return this._rpc('borrar_resultado_lotto', { p_pin: pin, p_sorteo: sorteo }); }
+
   suscribir(cb) {
     let t;
     const aviso = () => { clearTimeout(t); t = setTimeout(cb, 250); };
     const ch = this.sb.channel('cambios');
-    for (const table of ['resultados', 'sorteos', 'jaladeras', 'region_resultados']) {
+    for (const table of ['resultados', 'sorteos', 'jaladeras', 'region_resultados', 'lotto_resultados', 'lotto_sugerencias']) {
       ch.on('postgres_changes', { event: '*', schema: 'public', table }, aviso);
     }
     ch.subscribe();
@@ -233,6 +266,10 @@ class LocalStore {
   async sincronizarRegion() { throw new Error('La carga automática solo funciona en modo nube'); }
   async guardarResultadoRegion() { throw new Error('Honduras y El Salvador solo están disponibles en modo nube'); }
   async borrarResultadoRegion() { throw new Error('Honduras y El Salvador solo están disponibles en modo nube'); }
+  async cargarLotto() { return { sorteos: [], sugerencias: [], sync: null, soloNube: true }; }
+  async sincronizarLotto() { throw new Error('La carga automática solo funciona en modo nube'); }
+  async guardarResultadoLotto() { throw new Error('El Lotto solo está disponible en modo nube'); }
+  async borrarResultadoLotto() { throw new Error('El Lotto solo está disponible en modo nube'); }
   suscribir(cb) {
     const h = (e) => { if (e.key === LS_KEY) { try { this.d = JSON.parse(e.newValue); } catch { /* */ } cb(); } };
     addEventListener('storage', h);

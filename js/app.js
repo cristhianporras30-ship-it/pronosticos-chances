@@ -1,7 +1,8 @@
-import { crearStore, PinError } from './store.js?v=20261214a';
-import * as L from './logic.js?v=20261214a';
-import { leerArchivoJaladeras } from './excel.js?v=20261214a';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261214a';
+import { crearStore, PinError } from './store.js?v=20261216a';
+import * as L from './logic.js?v=20261216a';
+import { leerArchivoJaladeras } from './excel.js?v=20261216a';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261216a';
+import * as Lt from './lotto.js?v=20261216a';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -31,6 +32,8 @@ const P = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   chart: '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/>',
   trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
+  ticket: '<path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4z"/><path d="M14 5v2M14 11v2M14 17v2"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
 };
 const I = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name]}</svg>`;
 const ball = (n, size = 'md', extra = '', style = '') =>
@@ -44,7 +47,7 @@ const pref = {
 };
 
 // ================================================================ Estado
-const VISTAS = ['hoy', 'region', 'gordo', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
+const VISTAS = ['hoy', 'region', 'lotto', 'gordo', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
 const vistaHash = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'hoy'; };
 
 const state = {
@@ -69,6 +72,12 @@ const state = {
     filas: null, sync: null, soloNube: false, err: null, sincronizando: false,
     datos: new Map(), sel: { HN: null, SV: null },
   },
+  // Lotto (JPS)
+  lotto: {
+    sorteos: null, sugerencias: [], sync: null, soloNube: false, err: null, sincronizando: false, cache: {},
+    sub: 'sugerencias', tombola: 'lotto', periodo: '2026', ver: 20,
+    jugada: (() => { try { const j = JSON.parse(pref.get('lottoJugada') || '[]'); return Array.isArray(j) ? j.filter((n) => Number.isInteger(n) && n >= 0 && n <= 40).slice(0, 5) : []; } catch { return []; } })(),
+  },
 };
 let store;
 const view = $('#view');
@@ -76,9 +85,10 @@ const view = $('#view');
 // ================================================================ Datos
 async function recargar() {
   try {
-    const [d, sync, reg] = await Promise.all([
+    const [d, sync, reg, lot] = await Promise.all([
       store.cargarTodo(), store.ultimaSync().catch(() => state.sync),
       store.cargarRegion().catch((e) => { state.region.err = e.message; return null; }),
+      store.cargarLotto().catch((e) => { state.lotto.err = e.message; return null; }),
     ]);
     state.sync = sync;
     state.sorteos = d.sorteos;
@@ -89,6 +99,11 @@ async function recargar() {
     state.modelos = new Map();
     if (reg) { state.region.filas = reg.filas; state.region.sync = reg.sync; state.region.soloNube = !!reg.soloNube; state.region.err = null; }
     procesarRegion();
+    if (lot) {
+      const T = state.lotto;
+      T.sorteos = lot.sorteos.map((x) => ({ ...x, numeros: x.numeros.map(Number), revancha: x.revancha ? x.revancha.map(Number) : null }));
+      T.sugerencias = lot.sugerencias || []; T.sync = lot.sync; T.soloNube = !!lot.soloNube; T.err = null; T.cache = {};
+    }
     state.error = null;
   } catch (e) {
     console.error(e);
@@ -131,7 +146,7 @@ function render() {
   let html;
   if (state.cargando) html = renderCargando();
   else if (state.error) html = renderError();
-  else html = { hoy: renderHoy, region: renderRegion, gordo: renderGordo, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
+  else html = { hoy: renderHoy, region: renderRegion, lotto: renderLotto, gordo: renderGordo, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
   view.innerHTML = html;
 
   if (keep) {
@@ -821,6 +836,425 @@ async function guardarResultadoRegion(form) {
   } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
 }
 
+// ================================================================ Vista: LOTTO (JPS)
+const LOTTO_COL = '#fb7185', REV_COL = '#a78bfa';
+const LN = (n) => Lt.p2(n);
+const bolaL = (n, size = 'sm', extra = '', col = LOTTO_COL) => ball(LN(n), size, extra, `--c:${col}`);
+const dec1 = (x) => x.toFixed(1).replace('.', ',');
+const colones = (v) => (v >= 1e6 ? `₡${(v / 1e6).toLocaleString('es-CR', { maximumFractionDigits: 1 })} millones` : `₡${Number(v).toLocaleString('es-CR')}`);
+const unoEn = (p) => `1 en ${Math.round(1 / p).toLocaleString('es-CR')}`;
+const msSorteoLotto = (fecha) => Date.parse(`${fecha}T${Lt.LOTTO.HORA}:00-06:00`);
+const ordenados = (a) => [...a].sort((x, y) => x - y);
+const aciertos = (a, b) => a.filter((v) => b.includes(v)).length;
+const PREMIO_K = { 2: 'dosAciertos', 3: 'tresAciertos', 4: 'cuatroAciertos', 5: 'cincoAciertos' };
+
+function lottoCache(k, fn) { const c = state.lotto.cache; if (!(k in c)) c[k] = fn(); return c[k]; }
+const lottoProx = () => Lt.proximoSorteo(state.lotto.sorteos.at(-1));
+/** Sugerencias del próximo sorteo: las congeladas en el servidor o, si aún no existen, calculadas aquí (son las mismas). */
+function lottoSugerencias() {
+  return lottoCache('sug', () => {
+    const T = state.lotto, prox = lottoProx();
+    const g = T.sugerencias.find((s) => s.sorteo === prox.sorteo);
+    if (g) return { ...g, guardada: true, prox };
+    const c = Lt.generarSugerencias(T.sorteos, { numero: prox.sorteo });
+    return { sorteo: prox.sorteo, fecha: prox.fecha, secuencias: c.secuencias, modelo: c.modelo, guardada: false, prox };
+  });
+}
+const lottoModelo = () => lottoCache('modelo', () => Lt.modeloLotto(state.lotto.sorteos));
+/** Simulación 2026: lo que el modelo habría sugerido en cada sorteo con los datos de ese momento. */
+function lottoBacktest() {
+  return lottoCache('bt', () => {
+    const s = state.lotto.sorteos;
+    const i = Math.max(1, s.findIndex((x) => x.fecha >= '2026-01-01'));
+    return { ...Lt.backtest(s, { desde: i }), desde: s[i] };
+  });
+}
+/** Registro real: sugerencias congeladas antes del sorteo contra el resultado. */
+function lottoRegistro() {
+  return lottoCache('reg', () => {
+    const T = state.lotto, idx = new Map(T.sorteos.map((s) => [s.sorteo, s]));
+    return T.sugerencias.filter((g) => idx.has(g.sorteo)).map((g) => {
+      const s = idx.get(g.sorteo);
+      return { g, s, lotto: g.secuencias.map((q) => aciertos(q.nums, s.numeros)), revancha: g.secuencias.map((q) => aciertos(q.nums, s.revancha || [])) };
+    }).reverse();
+  });
+}
+function lottoPeriodo() {
+  const s = state.lotto.sorteos, p = state.lotto.periodo;
+  if (p === '30') return { sorteos: s.slice(-30), previos: s.slice(0, -30), rotulo: 'Últimos 30 sorteos' };
+  if (p === 'todo') return { sorteos: s, previos: [], rotulo: '2025 y 2026' };
+  const i = s.findIndex((x) => x.fecha >= '2026-01-01');
+  return { sorteos: s.slice(i), previos: s.slice(0, i), rotulo: 'Todo 2026' };
+}
+
+function htmlCuentaLotto() {
+  const ms = msSorteoLotto(lottoProx().fecha) - Date.now();
+  if (ms <= 0) return `<div class="cd-done">${I('clock')} Se está jugando o ya se jugó: los resultados se cargan solos.</div>`;
+  const d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4);
+  const u = (v, t) => `<div class="cd-u"><b>${String(v).padStart(2, '0')}</b><span>${t}</span></div>`;
+  return (d ? u(d, d === 1 ? 'día' : 'días') : '') + u(h, 'horas') + u(m, 'min');
+}
+
+function renderLotto() {
+  const T = state.lotto;
+  const head = `<div class="page-head"><div><h1>Lotto</h1>
+    <p>JPS · lunes, miércoles y sábado a las 7:30 p. m. · 5 números del 00 al 40, con Revancha.</p></div></div>`;
+  if (T.soloNube) return head + `<div class="empty">${I('info')}<strong>Disponible solo en modo nube</strong><p>Los resultados del Lotto se cargan desde el servidor.</p></div>`;
+  if (!T.sorteos) {
+    return head + (T.err ? `<div class="empty">${I('alert')}<strong>No se pudieron cargar los sorteos</strong><p>${esc(T.err)}</p><button class="btn btn-primary" data-act="reintentar">Reintentar</button></div>`
+      : `<div class="loading"><div class="balls">${bolaL(5, 'md')}${bolaL(19, 'md')}${bolaL(40, 'md')}</div><p>Cargando el Lotto…</p></div>`);
+  }
+  if (!T.sorteos.length) return head + `<div class="empty">${I('ticket')}<strong>Todavía no hay sorteos</strong></div>`;
+  const ult = T.sorteos.at(-1), prox = lottoProx(), p = ult.premios || {};
+  const fila = (nums, col, tit) => `<div class="lh-fila"><span class="lh-tit">${tit}</span><div class="lh-balls">${nums.map((n) => bolaL(n, 'md', '', col)).join('')}</div></div>`;
+  const subs = [['sugerencias', 'Sugerencias', 'spark'], ['estadisticas', 'Estadísticas', 'chart'], ['revisar', 'Revisar', 'target'], ['resultados', 'Resultados', 'cal']];
+  const u = T.sync;
+  const body = { sugerencias: renderLottoSugerencias, estadisticas: renderLottoStats, revisar: renderLottoRevisar, resultados: renderLottoResultados }[T.sub]();
+  return `${head}
+  <section class="lotto-hero">
+    <div class="lh-info">
+      <span class="eyebrow" style="color:${LOTTO_COL}">${I('ticket')} Próximo sorteo · #${prox.sorteo}</span>
+      <h2>${L.fmtFecha(prox.fecha, true)} <span>· 7:30 p. m.</span></h2>
+      <div class="countdown" id="lottoCuenta" aria-live="off">${htmlCuentaLotto()}</div>
+      ${p.acumulado ? `<div class="lh-acum"><div><span>Acumulado Lotto</span><b>${colones(p.acumulado)}</b></div>
+        ${p.acumuladoRevancha ? `<div><span>Acumulado Revancha</span><b>${colones(p.acumuladoRevancha)}</b></div>` : ''}</div>` : ''}
+    </div>
+    <div class="lh-ult">
+      <span class="eyebrow">Último sorteo · #${ult.sorteo} · ${L.fmtFecha(ult.fecha)}</span>
+      ${fila(ult.numeros, LOTTO_COL, 'Lotto')}
+      ${ult.revancha ? fila(ult.revancha, REV_COL, 'Revancha') : ''}
+      <small class="faint">En el orden en que salieron de la tómbola.</small>
+    </div>
+  </section>
+  <div class="reg-bar lotto-bar" style="--c:${LOTTO_COL}">
+    <div class="seg" role="group" aria-label="Sección">${subs.map(([v, t, ic]) => `<button class="${T.sub === v ? 'on' : ''}" data-act="lottoSub" data-v="${v}">${I(ic)}<span>${t}</span></button>`).join('')}</div>
+    <span class="reg-sync"><span class="pulse-dot"></span><span>${u ? `Revisado ${haceCuanto(u.created_at)}` : 'Carga automática'}</span>
+      <button class="icon-btn icon-btn-sm" data-act="lottoSync" aria-label="Buscar resultados ahora" data-tip="Buscar resultados ahora" ${T.sincronizando ? 'disabled' : ''}>${I('refresh', T.sincronizando ? 'spin' : '')}</button></span>
+  </div>
+  ${body}`;
+}
+
+function renderLottoSugerencias() {
+  const T = state.lotto, g = lottoSugerencias(), m = lottoModelo(), bt = lottoBacktest(), reg = lottoRegistro();
+  const p = T.sorteos.at(-1).premios || {};
+  const cob = Lt.probCobertura(g.secuencias.length), cobAmbas = 1 - (1 - cob) ** 2;
+  const per = lottoCache('a|lotto|2026', () => Lt.analizarLotto(T.sorteos.filter((s) => s.fecha >= '2026-01-01'), { tombola: 'lotto', previos: T.sorteos.filter((s) => s.fecha < '2026-01-01') }));
+  const conPremio = (d) => d.slice(2).reduce((a, b) => a + b, 0);
+  const pAzar = 1 - Lt.probAciertos(0) - Lt.probAciertos(1);
+  const premio = (k, rev) => {
+    if (k === 5) { const v = p[rev ? 'acumuladoRevancha' : 'acumulado']; return v ? colones(v) : '—'; }
+    const v = p[PREMIO_K[k] + (rev ? 'Revancha' : '')];
+    return v ? colones(v) : '—';
+  };
+  const texto = `Lotto #${g.sorteo}\n` + g.secuencias.map((q, i) => `${i + 1}) ${q.nums.map(LN).join(' - ')}`).join('\n');
+  return `
+  <div class="sug-head">
+    <div><h3>Secuencias para el sorteo #${g.sorteo}</h3>
+      <p class="muted">${L.fmtFecha(g.fecha, true)} · ${g.guardada ? `Congeladas ${haceCuanto(g.created_at)}: no cambian aunque entren más datos` : 'Calculadas con todos los sorteos hasta hoy'}</p></div>
+    <button class="btn btn-sm" data-act="lottoCopiar" data-texto="${esc(texto)}">${I('copy')} Copiar las 3</button>
+  </div>
+  <div class="sug-grid">${g.secuencias.map((q, i) => `
+    <div class="sug-card">
+      <div class="sug-top"><span class="sug-n">${i + 1}</span><b>Secuencia ${i + 1}</b>
+        <button class="btn btn-sm btn-ghost" data-act="lottoUsar" data-i="${i}" data-tip="Ver cómo le habría ido en el historial">${I('target')} Revisar</button></div>
+      <div class="sug-balls">${q.nums.map((n) => ball(LN(n), 'md', 'gold')).join('')}</div>
+      <div class="sug-meta"><span>Suma <b>${q.suma}</b></span><span><b>${q.pares}</b> pares · <b>${5 - q.pares}</b> impares</span><span><b>${q.bajos}</b> bajos · <b>${5 - q.bajos}</b> altos</span></div>
+    </div>`).join('')}
+  </div>
+  <div class="gordo-honest">${I('info')}<p><b>Siendo honestos:</b> cualquier jugada tiene <b>1 en 749 398</b> de pegar los 5 y <b>${pct(pAzar, 1)}</b> de llevarse algún premio (2 o más aciertos).
+    Ningún modelo puede subir eso. Lo que sí se puede hacer bien: jugar combinaciones con la forma de un sorteo real, que poca gente juega (si pegan, no se reparte el premio) y que no se pisen entre ellas.
+    Con estas 3, la probabilidad de que <b>al menos una</b> tenga premio es <b>${pct(cob, 1)}</b> en el Lotto y <b>${pct(cobAmbas, 1)}</b> contando la Revancha.</p></div>
+
+  <div class="stats-grid">
+    <div class="card">
+      <h3>${I('spark')} Cómo se eligen</h3>
+      <p class="sub">El mejor modelo gratuito para un sorteo de bolas: bayesiano, validado y sin promesas falsas.</p>
+      <ol class="pasos">
+        <li><b>Modelo bayesiano Dirichlet–multinomial</b> con las ${m.total.toLocaleString('es-CR')} bolas de ${T.sorteos.length} sorteos (Lotto y Revancha, 2025–2026). Los datos deciden cuánto pesa la historia:
+          ${m.uniforme ? '<span class="badge ok">0%</span> ninguna bola muestra ventaja, así que las trata a todas por igual (es lo correcto con una tómbola justa).'
+            : `<span class="badge gold">${pct(m.peso, 0)}</span> de peso a la historia; el resto es azar puro.`}</li>
+        <li><b>1 500 candidatas</b> sorteadas con ese modelo. Solo pasan las que tienen la forma de un sorteo real: suma entre ${Lt.RANGO_SUMA[0]} y ${Lt.RANGO_SUMA[1]}, de 1 a 4 pares y de 1 a 4 bajos, máximo una pareja de números seguidos, máximo 3 de la misma decena y máximo 1 repetido del último sorteo
+          (en 2026 el <b>${pct(per.perfil.obs / per.perfil.n, 0)}</b> de los sorteos tuvo esta forma).</li>
+        <li><b>Menos populares:</b> se descartan las que parecen fechas (todo del 00 al 31), los patrones del boleto y las progresiones. No cambian la probabilidad de pegar, pero sí con cuánta gente se compartiría el premio.</li>
+        <li><b>Cobertura:</b> las 3 no repiten ningún número, así cubren 15 de las 41 bolas.</li>
+        <li><b>Sin trampa:</b> se congelan en el servidor antes de cada sorteo y se calculan solo con los sorteos anteriores. Todos en el grupo ven las mismas.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h3>${I('trophy')} Probabilidad de cada jugada</h3>
+      <p class="sub">Para cualquier combinación de 5 números (hipergeométrica exacta). Premios del último sorteo.</p>
+      <table class="tabla-modelo">
+        <thead><tr><th>Aciertos</th><th>Probabilidad</th><th>Lotto</th><th>Revancha</th></tr></thead>
+        <tbody>${[5, 4, 3, 2].map((k) => `<tr><td><b>${k}</b></td><td>${unoEn(Lt.probAciertos(k))}</td><td>${premio(k, false)}</td><td>${premio(k, true)}</td></tr>`).join('')}</tbody>
+      </table>
+      <p class="nota">Con 5 aciertos se gana el acumulado. En promedio una jugada acierta ${dec2(Lt.ESPERADO_ACIERTOS)} números por sorteo.</p>
+    </div>
+
+    <div class="card">
+      <h3>${I('chart')} ¿Cómo le ha ido al modelo?</h3>
+      <p class="sub">Simulación de 2026: en cada sorteo, las 3 secuencias que habría dado con los datos de ese momento (${bt.jugadas} jugadas desde el #${bt.desde?.sorteo}).</p>
+      <table class="tabla-modelo">
+        <thead><tr><th>Aciertos</th><th>Lotto</th><th>Revancha</th><th>Azar</th></tr></thead>
+        <tbody>${[0, 1, 2, 3, 4, 5].map((k) => `<tr><td>${k}</td><td><b>${bt.dist.lotto[k]}</b></td><td><b>${bt.dist.revancha[k]}</b></td><td>${dec1(bt.jugadas * Lt.probAciertos(k))}</td></tr>`).join('')}</tbody>
+      </table>
+      <div class="veredicto ok" style="margin-top:12px">${I('check')}<p><b>Con premio: ${conPremio(bt.dist.lotto)} en el Lotto y ${conPremio(bt.dist.revancha)} en la Revancha (${pct((conPremio(bt.dist.lotto) + conPremio(bt.dist.revancha)) / (2 * bt.jugadas), 1)} de las jugadas).</b>
+        El azar da ${pct(pAzar, 1)}. Rinde igual que el azar, que es justo lo que dice la estadística: nadie puede adivinar una tómbola justa.</p></div>
+    </div>
+
+    <div class="card">
+      <h3>${I('lock')} Registro real</h3>
+      <p class="sub">Sugerencias congeladas antes del sorteo, comparadas con lo que salió.</p>
+      ${reg.length ? `<div class="rank-list">${reg.slice(0, 12).map((r) => `<div class="rank-item">
+          <span class="info"><b>#${r.s.sorteo}</b> · ${L.fmtFecha(r.s.fecha)}<br>Lotto: ${r.lotto.join(' · ')} — Revancha: ${r.revancha.join(' · ')} aciertos</span>
+          ${Math.max(...r.lotto, ...r.revancha) >= 2 ? `<span class="badge ok">${I('trophy')} Premio</span>` : `<span class="badge">${Math.max(...r.lotto, ...r.revancha)} máx.</span>`}</div>`).join('')}</div>`
+        : `<div class="empty">${I('clock')}<strong>Empieza con el sorteo #${g.sorteo}</strong><p>Después de cada sorteo verás aquí cuántos aciertos tuvo cada secuencia.</p></div>`}
+    </div>
+  </div>`;
+}
+
+/** Columnas con una marca de lo esperado por azar en cada una. */
+function columnasEsp(valores, esperados, etiquetas, unidad, rotulo, col = 'var(--gold)') {
+  const max = Math.max(1, ...valores, ...esperados) * 1.15;
+  return `<div class="cols cols-esp" style="--n:${valores.length};--cb:${col}" role="img" aria-label="${esc(rotulo)}">
+    ${valores.map((v, i) => `<div class="col" data-tip="<b>${esc(etiquetas[i])}</b><br>${v} ${unidad} · el azar daría ${dec1(esperados[i])}">
+      <span class="col-v">${v}</span><div class="col-bar" style="height:${(v / max) * 100}%"></div>
+      <i class="col-esp" style="bottom:${(esperados[i] / max) * 100}%"></i><span class="col-l">${esc(etiquetas[i])}</span></div>`).join('')}
+  </div>
+  <div class="legend"><span><i class="ref-sw"></i>Lo que daría el azar</span></div>`;
+}
+
+function renderLottoStats() {
+  const T = state.lotto, per = lottoPeriodo();
+  const a = lottoCache(`a|${T.tombola}|${T.periodo}`, () => Lt.analizarLotto(per.sorteos, { tombola: T.tombola, previos: per.previos }));
+  const m = lottoModelo();
+  const col = T.tombola === 'revancha' ? REV_COL : LOTTO_COL;
+  const seg = (act, val, ops) => `<div class="seg seg-sm" role="group">${ops.map(([v, t]) => `<button class="${val === v ? 'on' : ''}" data-act="${act}" data-v="${v}">${t}</button>`).join('')}</div>`;
+  const tools = `<div class="reg-tools"><p class="muted">${per.rotulo} · ${a.sorteos} sorteos${T.tombola === 'ambas' ? ` · ${a.n} extracciones` : ''}</p>
+    <div class="lotto-segs">${seg('lottoTombola', T.tombola, [['lotto', 'Lotto'], ['revancha', 'Revancha'], ['ambas', 'Ambas']])}
+    ${seg('lottoPeriodo', T.periodo, [['30', '30 sorteos'], ['2026', '2026'], ['todo', '2025–2026']])}</div></div>`;
+  if (!a.n) return tools + `<div class="empty">${I('chart')}<strong>Sin sorteos en este periodo</strong></div>`;
+  const vez = (c) => `${c} ${c === 1 ? 'vez' : 'veces'}`;
+  const unidad = T.tombola === 'ambas' ? 'extracciones' : 'sorteos';
+  const max = Math.max(1, ...a.freq), top = a.top.slice(0, 10), frios = a.frios.slice(0, 8);
+  const pruebas = [['Frecuencia de cada número', a.tFreq], ['Suma de los 5 números', a.suma.test], ['Pares e impares', a.pares.test], ['Bajos y altos', a.bajos.test], ['Decenas', a.decenas.test]];
+  const umbral = 0.05 / pruebas.length; // Bonferroni
+  const raras = pruebas.filter(([, t]) => t.p < umbral);
+  const ps = a.persistencia, tp = a.parejas.top[0];
+  const fmtP = (x) => (x < 0.001 ? '< 0,001' : x.toFixed(3).replace('.', ','));
+
+  return `${tools}
+  <div class="kpis">
+    <div class="kpi"><span>${T.tombola === 'ambas' ? 'Extracciones' : 'Sorteos'} analizados</span><strong>${a.n}</strong><small>el azar espera ${dec1(a.esperado)} salidas por número</small></div>
+    <div class="kpi accent"><span>El que más sale</span><strong class="kpi-ball">${ball(LN(top[0].n), 'sm', 'gold')} ${vez(top[0].c)}</strong><small>le sigue el ${LN(top[1].n)} (${vez(top[1].c)})</small></div>
+    <div class="kpi"><span>El más atrasado</span><strong class="kpi-ball">${ball(LN(frios[0].n), 'sm', '', '--c:#38bdf8')} ${frios[0].a ?? '—'}</strong><small>${unidad} sin salir · lo normal es cada ${dec1(a.gapEsperado)}</small></div>
+    <div class="kpi"><span>Suma promedio</span><strong>${dec1(a.suma.media)}</strong><small>el azar da ${a.suma.mediaTeorica} ± ${dec1(a.suma.de)}</small></div>
+  </div>
+  <div class="stats-grid">
+    <div class="card">
+      <h3>${I('flame')} Los que más salen</h3>
+      <p class="sub">Top 10 del periodo. La línea marca lo que daría el azar (${dec1(a.esperado)}).</p>
+      <div class="bars top-bars" style="--ref:${(a.esperado / max) * 100}%">${top.map((x, i) => `
+        <div class="bar-row" style="--c:${col}" data-tip="<b>${LN(x.n)}</b> · salió ${vez(x.c)}<br>${x.a === 0 ? 'Salió en la última' : `Hace ${x.a} ${unidad}`}">
+          <span class="lbl"><span class="pos">${i + 1}</span>${ball(LN(x.n), 'xs', 'gold')}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${((x.c / max) * 100).toFixed(1)}%"></div><i class="bar-ref"></i></div>
+          <span class="val"><b>${x.c}</b></span>
+        </div>`).join('')}
+      </div>
+    </div>
+    <div class="card">
+      <h3>Todos los números</h3>
+      <p class="sub">Veces que salió cada número del 00 al 40 en el periodo.</p>
+      <div class="heat">${a.freq.map((c, i) => {
+        const pz = c ? Math.round(18 + (c / max) * 82) : 0;
+        return `<span class="heat-cell ${pz > 55 ? 'dark' : ''}" style="--p:${pz}%" data-tip="<b>${LN(i)}</b> · salió ${vez(c)}<br>${a.atraso[i] === null ? 'No ha salido' : a.atraso[i] === 0 ? 'Salió en la última' : `Hace ${a.atraso[i]} ${unidad}`}">${LN(i)}</span>`;
+      }).join('')}</div>
+      <div class="heat-scale"><span>0</span><span class="grad"></span><span>${vez(max)}</span></div>
+    </div>
+    <div class="card">
+      <h3>Calientes y fríos</h3>
+      <p class="sub">Los que más salen y los que llevan más ${unidad} sin salir.</p>
+      <div class="two-col">
+        <div><span class="eyebrow" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;color:var(--gold-2)">${I('flame')} Calientes</span>
+          <div class="rank-list">${top.slice(0, 8).map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(LN(x.n), 'sm', 'gold')}<span class="info"><b>${x.c}</b> ${x.c === 1 ? 'vez' : 'veces'}</span></div>`).join('')}</div></div>
+        <div><span class="eyebrow" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;color:#7dd3fc">${I('snow')} Fríos</span>
+          <div class="rank-list">${frios.map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(LN(x.n), 'sm', '', '--c:#38bdf8')}<span class="info">${x.a === null ? '<b>Nunca</b>' : `<b>${x.a}</b> ${unidad}`}</span></div>`).join('')}</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>¿Hay algún patrón?</h3>
+      <p class="sub">Pruebas chi-cuadrado contra el azar puro. Como son ${pruebas.length} pruebas a la vez, se usa el umbral corregido de Bonferroni (p &lt; ${dec2(umbral)}).</p>
+      <div class="veredicto ${raras.length ? 'warn' : 'ok'}">${I(raras.length ? 'alert' : 'check')}<p><b>${raras.length ? `Desviación en: ${raras.map(([t]) => t.toLowerCase()).join(', ')}.` : 'Se comporta como azar puro.'}</b>
+        ${raras.length ? 'Vale la pena vigilarla, pero una sola prueba no demuestra un truco.' : 'Ninguna prueba encuentra algo que el azar no explique.'}</p></div>
+      <table class="tabla-modelo"><thead><tr><th>Prueba</th><th>χ²</th><th>p</th></tr></thead>
+        <tbody>${pruebas.map(([t, x]) => `<tr><td>${t}</td><td>${dec1(x.chi2)} <small class="faint">(${x.gl} gl)</small></td><td><b>${fmtP(x.p)}</b></td></tr>`).join('')}</tbody></table>
+      <p class="nota"><b>¿Los calientes siguen calientes?</b> Los 10 que más salieron en la primera mitad del periodo salieron en promedio ${dec1(ps.top1en2)} veces en la segunda (el azar: ${dec1(ps.esperado2)}).
+        Correlación entre mitades r = ${dec2(ps.r)} (p = ${fmtP(ps.p)}): ${ps.p < 0.05 ? 'hay algo de memoria, conviene vigilarlo.' : 'lo que salió mucho antes no predice lo que sale después.'}
+        El modelo bayesiano, con los ${T.sorteos.length} sorteos, le da a la historia un peso de <b>${pct(m.peso, 0)}</b>.</p>
+    </div>
+    <div class="card"><h3>Suma de los 5 números</h3><p class="sub">Cuántos ${unidad} sumaron cada rango (de 20 en 20), contra la distribución exacta del azar.</p>
+      ${columnasEsp(a.suma.obs, a.suma.esp, a.suma.bins.map((b) => `${b.desde}`), unidad, 'Suma', col)}</div>
+    <div class="card"><h3>Pares e impares</h3><p class="sub">Cuántos pares trae cada ${T.tombola === 'ambas' ? 'extracción' : 'sorteo'} (del 00 al 40 hay 21 pares y 20 impares).</p>
+      ${columnasEsp(a.pares.obs, a.pares.esp, [0, 1, 2, 3, 4, 5].map((k) => `${k}`), unidad, 'Pares', col)}</div>
+    <div class="card"><h3>Bajos y altos</h3><p class="sub">Cuántos bajos (00–20) trae cada ${T.tombola === 'ambas' ? 'extracción' : 'sorteo'}; el resto son altos (21–40).</p>
+      ${columnasEsp(a.bajos.obs, a.bajos.esp, [0, 1, 2, 3, 4, 5].map((k) => `${k}`), unidad, 'Bajos', col)}</div>
+    <div class="card"><h3>Decenas</h3><p class="sub">Bolas que salieron de cada grupo (el último tiene 11 números).</p>
+      ${columnasEsp(a.decenas.obs, a.decenas.esp, a.decenas.rotulos, 'bolas', 'Decenas', col)}</div>
+    <div class="card">
+      <h3>Parejas que más salen juntas</h3>
+      <p class="sub">Por azar, cada una de las 820 parejas sale junta unas ${dec1(a.parejas.esperadoPorPareja)} veces en el periodo.</p>
+      <div class="rank-list">${a.parejas.top.slice(0, 6).map((x) => `<div class="rank-item">${ball(LN(x.a), 'sm', '', `--c:${col}`)}${ball(LN(x.b), 'sm', '', `--c:${col}`)}
+        <span class="info"><b>${vez(x.c)}</b>${per.previos.length ? `<br>antes del periodo: ${vez(x.antes)}` : ''}</span></div>`).join('')}</div>
+      ${tp ? `<p class="nota">${a.parejas.espConTop < 0.05
+        ? `Que una pareja llegue a ${tp.c} es raro: el azar lo daría en menos de 1 de cada 20 periodos.`
+        : `Que la más repetida llegue a ${tp.c} es normal con tantas parejas.`}
+        ${per.previos.length ? ` <b>Prueba fuera de muestra:</b> antes de este periodo el ${LN(tp.a)}-${LN(tp.b)} salió junto ${vez(tp.antes)} (lo normal: ${dec1(a.parejas.esperadoAntes)}), así que ${tp.antes <= a.parejas.esperadoAntes * 1.5 + 1 ? 'no se repite: fue casualidad.' : 'también salió seguido antes: vale la pena vigilarla.'}` : ''}</p>` : ''}
+    </div>
+    <div class="card">
+      <h3>Otros patrones</h3>
+      <p class="sub">Comparados con lo que da el azar exacto.</p>
+      <table class="tabla-modelo"><thead><tr><th>Patrón</th><th>Real</th><th>Azar</th></tr></thead><tbody>
+        <tr><td>Con dos números seguidos</td><td><b>${pct(a.consecutivos.obs / a.n, 0)}</b></td><td>${pct(Lt.P_CONSECUTIVOS, 0)}</td></tr>
+        <tr><td>Repetidos del sorteo anterior (promedio)</td><td><b>${dec2(a.repetidos.media)}</b></td><td>${dec2(Lt.ESPERADO_ACIERTOS)}</td></tr>
+        <tr><td>Con 3 o más repetidos del anterior</td><td><b>${a.repetidos.obs.slice(3).reduce((x, y) => x + y, 0)}</b></td><td>${dec1(a.repetidos.esp.slice(3).reduce((x, y) => x + y, 0))}</td></tr>
+        <tr><td>Con la "forma típica" de las sugerencias</td><td><b>${pct(a.perfil.obs / a.n, 0)}</b></td><td>—</td></tr>
+      </tbody></table>
+    </div>
+  </div>
+  <div class="card metodo">
+    <h3>${I('info')} De dónde salen los datos</h3>
+    <ul>
+      <li><b>Resultados:</b> API oficial de la JPS, comparados uno por uno con Lotería y Pirámides: los ${T.sorteos.length} sorteos de 2025 y 2026 coinciden en los 10 números y en su orden.</li>
+      <li><b>Carga automática:</b> cada 10 minutos después de cada sorteo. Si las dos fuentes coinciden se guarda al momento; con una sola se espera 20 minutos.</li>
+      <li><b>Pruebas:</b> chi-cuadrado con corrección por extracción sin reemplazo, distribución exacta de la suma y prueba fuera de muestra para las parejas.</li>
+    </ul>
+  </div>`;
+}
+
+function renderLottoRevisar() {
+  const T = state.lotto, j = T.jugada, g = lottoSugerencias();
+  const sel = ordenados(j);
+  const izq = `<div class="card">
+    <h3>${I('target')} Tu jugada</h3>
+    <p class="sub">Toca 5 números del 00 al 40 o usa una sugerencia.</p>
+    <div class="pick-sel">${Array.from({ length: 5 }, (_, i) => (sel[i] !== undefined ? ball(LN(sel[i]), 'md', 'gold') : ballVacia('md'))).join('')}</div>
+    <div class="pick-grid">${Array.from({ length: 41 }, (_, n) => `<button class="pick${j.includes(n) ? ' on' : ''}" data-act="lottoPick" data-n="${n}" aria-pressed="${j.includes(n)}" ${!j.includes(n) && j.length >= 5 ? 'disabled' : ''}>${LN(n)}</button>`).join('')}</div>
+    <div class="pick-tools">${g.secuencias.map((q, i) => `<button class="btn btn-sm" data-act="lottoUsar" data-i="${i}">Sugerencia ${i + 1}</button>`).join('')}
+      <button class="btn btn-sm btn-ghost" data-act="lottoAzar">${I('refresh')} Al azar</button>
+      ${j.length ? `<button class="btn btn-sm btn-ghost" data-act="lottoLimpiar">${I('x')} Limpiar</button>` : ''}</div>
+  </div>`;
+  if (j.length < 5) {
+    return `<div class="stats-grid">${izq}<div class="card"><div class="empty">${I('target')}<strong>Elige ${5 - j.length} número${5 - j.length === 1 ? '' : 's'} más</strong>
+      <p>Verás cómo le habría ido contra todos los sorteos, si tiene la forma de un sorteo real y si es una jugada popular.</p></div></div></div>`;
+  }
+  const r = Lt.revisarJugada(j, T.sorteos), ult = T.sorteos.at(-1), p = ult.premios || {};
+  const aL = aciertos(j, ult.numeros), aR = ult.revancha ? aciertos(j, ult.revancha) : 0;
+  const gana = (k, rev) => (k >= 2 ? ` · ganaría ${k === 5 ? 'el premio mayor' : colones(p[PREMIO_K[k] + (rev ? 'Revancha' : '')] || 0)}` : '');
+  const fila = (nums, col) => nums.map((n) => bolaL(n, 'sm', j.includes(n) ? 'hit' : '', col)).join('');
+  const rs = r.rasgos;
+  return `<div class="stats-grid">${izq}
+    <div class="card">
+      <h3>Contra el último sorteo · #${ult.sorteo}</h3>
+      <p class="sub">${L.fmtFecha(ult.fecha, true)}</p>
+      <div class="rev-ult"><span class="lr-tag">Lotto</span><div class="lh-balls">${fila(ult.numeros, LOTTO_COL)}</div><b>${aL} acierto${aL === 1 ? '' : 's'}${gana(aL, false)}</b></div>
+      ${ult.revancha ? `<div class="rev-ult"><span class="lr-tag">Revancha</span><div class="lh-balls">${fila(ult.revancha, REV_COL)}</div><b>${aR} acierto${aR === 1 ? '' : 's'}${gana(aR, true)}</b></div>` : ''}
+      <h3 style="margin-top:18px">En ${T.sorteos.length} sorteos (2025–2026)</h3>
+      <table class="tabla-modelo"><thead><tr><th>Aciertos</th><th>Lotto</th><th>Revancha</th><th>Azar</th></tr></thead>
+        <tbody>${r.tabla.slice().reverse().map((x) => `<tr><td>${x.k}</td><td><b>${x.lotto}</b></td><td><b>${x.revancha}</b></td><td>${dec1(x.esperado)}</td></tr>`).join('')}</tbody></table>
+      ${r.mejores.length ? `<p class="nota">Mejores: ${r.mejores.slice(0, 3).map((f) => `#${f.s.sorteo} (${L.fmtFecha(f.s.fecha)}): ${f.lotto >= (f.revancha ?? 0) ? `${f.lotto} en Lotto` : `${f.revancha} en Revancha`}`).join(' · ')}.</p>` : ''}
+    </div>
+    <div class="card">
+      <h3>Forma de la jugada</h3>
+      <p class="sub">No cambia la probabilidad (toda jugada tiene 1 en 749 398), pero dice si se parece a un sorteo real y si mucha gente la juega.</p>
+      <div class="sug-meta big"><span>Suma <b>${rs.suma}</b> <small>(percentil ${Math.round(r.percentil * 100)})</small></span><span><b>${rs.pares}</b> pares</span><span><b>${rs.bajos}</b> bajos</span><span><b>${rs.consec}</b> seguidos</span></div>
+      ${r.avisos.length ? `<div class="veredicto warn">${I('alert')}<p><b>Para tomar en cuenta</b>${r.avisos.map((t) => esc(t)).join('<br>')}</p></div>`
+        : `<div class="veredicto ok">${I('check')}<p><b>Buena jugada para no compartir el premio.</b>Tiene la forma típica de un sorteo y no sigue los patrones que más juega la gente.</p></div>`}
+    </div>
+  </div>`;
+}
+
+function renderLottoResultados() {
+  const T = state.lotto, lista = T.sorteos.slice().reverse().slice(0, T.ver);
+  const reg = new Map(lottoRegistro().map((r) => [r.s.sorteo, r]));
+  const bt = lottoBacktest();
+  const jug = T.jugada.length === 5 ? T.jugada : [];
+  const cayo = (pr, rev) => pr && pr[rev ? 'acumuladoRevancha' : 'acumulado'] < pr[rev ? 'cincoAciertosRevancha' : 'cincoAciertos'];
+  return `
+  <div class="reg-tools"><p class="muted">${T.sorteos.length} sorteos desde el ${L.fmtFecha(T.sorteos[0].fecha)}${jug.length ? ' · resaltando tu jugada' : ''}</p>
+    <button class="btn btn-sm btn-ghost" data-act="lottoManual">${I('edit')} Registrar a mano</button></div>
+  <div class="card lr-card"><div class="lr-row lr-head"><span>Sorteo</span><span>Lotto</span><span>Revancha</span><span>Sugerencias</span></div>${lista.map((x) => {
+    const r = reg.get(x.sorteo), b = bt.porSorteo.get(x.sorteo);
+    const s = r || b;
+    const mejor = s ? Math.max(...s.lotto, ...s.revancha) : null;
+    return `<div class="lr-row">
+      <div class="lr-id"><b>#${x.sorteo}</b><small>${L.fmtFecha(x.fecha)}</small></div>
+      <div class="lr-nums"><span class="lr-tag">Lotto</span><div class="lh-balls">${ordenados(x.numeros).map((n) => bolaL(n, 'sm', jug.includes(n) ? 'hit' : '', LOTTO_COL)).join('')}</div>${cayo(x.premios, false) ? `<span class="lr-win" data-tip="Alguien pegó los 5: el acumulado volvió a empezar">${I('trophy')}</span>` : ''}</div>
+      ${x.revancha ? `<div class="lr-nums"><span class="lr-tag">Revancha</span><div class="lh-balls">${ordenados(x.revancha).map((n) => bolaL(n, 'sm', jug.includes(n) ? 'hit' : '', REV_COL)).join('')}</div>${cayo(x.premios, true) ? `<span class="lr-win" data-tip="Alguien pegó los 5 en la Revancha">${I('trophy')}</span>` : ''}</div>` : ''}
+      <div class="lr-sug">${s ? `<span class="badge ${mejor >= 2 ? 'ok' : ''}" data-tip="${r ? 'Sugerencias congeladas antes del sorteo' : 'Simulación: lo que el modelo habría sugerido'}<br>Lotto: ${s.lotto.join(' · ')} · Revancha: ${s.revancha.join(' · ')}">${r ? I('lock') : I('spark')} ${mejor} acierto${mejor === 1 ? '' : 's'}</span>` : ''}</div>
+    </div>`;
+  }).join('')}
+  ${T.sorteos.length > T.ver ? `<button class="btn btn-ghost btn-block" data-act="lottoMas">Ver más sorteos</button>` : ''}</div>
+  <div class="legend"><span>${I('trophy')} alguien pegó los 5</span><span>${I('spark')} mejor de las 3 sugerencias (simulación)</span><span>${I('lock')} sugerencias congeladas</span>${jug.length ? '<span><i class="hit"></i> número de tu jugada</span>' : ''}</div>`;
+}
+
+async function sincronizarLotto({ silencioso = false } = {}) {
+  const T = state.lotto;
+  if (T.sincronizando || store?.modo !== 'supabase') return;
+  T.sincronizando = true;
+  if (state.view === 'lotto') render();
+  try {
+    const r = await store.sincronizarLotto();
+    const n = r.insertados ?? 0;
+    if (!silencioso) {
+      if (r.reciente) toast('Se acaba de revisar; intenta de nuevo en un minuto', 'info');
+      else if (r.pendientes === 0) toast('Todo al día: no falta ningún sorteo', 'ok');
+      else if (n) toast('Se cargó el sorteo del Lotto', 'ok');
+      else toast('La JPS todavía no publica el resultado', 'info');
+    }
+    await recargar();
+  } catch (e) { if (!silencioso) toast(e.message, 'error'); }
+  T.sincronizando = false;
+  if (state.view === 'lotto') render();
+}
+// Respaldo del cron: si el sorteo debió salir hace 15+ min y no está, pedir revisión (máx. cada 5 min)
+let ultimoAutoLotto = 0;
+function autoSincronizarLotto() {
+  const T = state.lotto;
+  if (store?.modo !== 'supabase' || !T.sorteos?.length || Date.now() - ultimoAutoLotto < 5 * 60000) return;
+  const desde = Date.now() - msSorteoLotto(lottoProx().fecha);
+  if (desde < 15 * 60000 || desde > 6 * 3600000) return;
+  ultimoAutoLotto = Date.now();
+  sincronizarLotto({ silencioso: true });
+}
+
+function modalLotto() {
+  const prox = lottoProx();
+  const m = modal(`<form class="modal-form">
+    <h3>Registrar sorteo del Lotto</h3>
+    <p class="muted" style="font-size:13px">Solo si la carga automática falla. Escribe los números en el orden en que salieron, separados por espacios.</p>
+    <div class="grid2">
+      <label class="field">Sorteo #<input class="input" id="lSorteo" inputmode="numeric" required value="${prox.sorteo}"></label>
+      <label class="field">Fecha<input class="input" id="lFecha" type="date" required value="${prox.fecha}"></label>
+    </div>
+    <label class="field">Lotto (5 números del 00 al 40)<input class="input" id="lNums" required placeholder="01 15 34 24 39" autocomplete="off"></label>
+    <label class="field">Revancha<input class="input" id="lRev" required placeholder="08 05 22 21 13" autocomplete="off"></label>
+    <p class="form-error" id="lErr"></p>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary">Guardar</button></div>
+  </form>`);
+  const leer = (id) => $(id, m.el).value.trim().split(/[\s,;-]+/).filter(Boolean).map(Number);
+  $('form', m.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const numeros = leer('#lNums'), revancha = leer('#lRev'), err = $('#lErr', m.el);
+    const ok = (a) => a.length === 5 && new Set(a).size === 5 && a.every((v) => Number.isInteger(v) && v >= 0 && v <= 40);
+    if (!ok(numeros) || !ok(revancha)) { err.textContent = 'Cada uno debe tener 5 números distintos del 00 al 40.'; return; }
+    try {
+      const r = await conPin((pin) => store.guardarResultadoLotto(pin, { sorteo: +$('#lSorteo', m.el).value, fecha: $('#lFecha', m.el).value, numeros, revancha }));
+      if (r === CANCEL) return;
+      m.cerrar(); toast('Sorteo guardado', 'ok'); await recargar();
+    } catch (x) { err.textContent = x.message; }
+  });
+}
+
 // ================================================================ Vista: GORDO NAVIDEÑO
 const GORDO_MS = Date.parse(`${GORDO_2026.fecha}T${GORDO_2026.hora}:00-06:00`);
 const pct = (x, d = 2) => `${(x * 100).toFixed(d).replace('.', ',')}%`;
@@ -1467,6 +1901,7 @@ function irVista(v) {
   state.view = v;
   if (v === 'gordo') cargarGordo();
   if (v === 'region') autoSincronizarRegion();
+  if (v === 'lotto') autoSincronizarLotto();
   if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
   render();
   scrollTo({ top: 0 });
@@ -1529,6 +1964,32 @@ const ACCIONES = {
     state.region.sub = 'pronostico'; state.editando = false; render(); scrollTo({ top: 0 });
   },
   regSync: () => sincronizarRegion(),
+  // Lotto
+  lottoSub: (b) => { state.lotto.sub = b.dataset.v; render(); },
+  lottoTombola: (b) => { state.lotto.tombola = b.dataset.v; render(); },
+  lottoPeriodo: (b) => { state.lotto.periodo = b.dataset.v; render(); },
+  lottoMas: () => { state.lotto.ver += 30; render(); },
+  lottoSync: () => sincronizarLotto(),
+  lottoManual: () => modalLotto(),
+  lottoUsar: (b) => {
+    const q = lottoSugerencias().secuencias[+b.dataset.i];
+    if (!q) return;
+    guardarJugada([...q.nums]); state.lotto.sub = 'revisar'; render(); scrollTo({ top: 0 });
+  },
+  lottoPick: (b) => {
+    const n = +b.dataset.n, j = state.lotto.jugada;
+    guardarJugada(j.includes(n) ? j.filter((x) => x !== n) : j.length < 5 ? [...j, n] : j); render();
+  },
+  lottoAzar: () => {
+    const s = new Set();
+    while (s.size < 5) s.add(Math.floor(Math.random() * 41));
+    guardarJugada([...s]); render();
+  },
+  lottoLimpiar: () => { guardarJugada([]); render(); },
+  lottoCopiar: async (b) => {
+    try { await navigator.clipboard.writeText(b.dataset.texto); toast('Copiadas: pégalas en el chat del grupo', 'ok'); }
+    catch { toast('No se pudo copiar', 'error'); }
+  },
   borrarResRegion: async (b) => {
     const r = state.region.filas?.find((x) => x.id === b.dataset.id);
     if (!r) return;
@@ -1537,6 +1998,8 @@ const ACCIONES = {
     catch (e) { toast(e.message, 'error'); }
   },
 };
+
+function guardarJugada(j) { state.lotto.jugada = j; pref.set('lottoJugada', JSON.stringify(j)); }
 
 const FORMS = {
   resultado: guardarResultado,
@@ -1601,8 +2064,10 @@ setInterval(() => {
   const escribiendo = ae && /INPUT|TEXTAREA/.test(ae.tagName) && view.contains(ae);
   if (['hoy', 'ajustes', 'region'].includes(state.view) && !modalAbierto() && !escribiendo) render();
   const cd = $('#gordoCuenta'); if (cd) cd.innerHTML = htmlCuenta();
+  const cl = $('#lottoCuenta'); if (cl && state.lotto.sorteos?.length) cl.innerHTML = htmlCuentaLotto();
   autoSincronizar();
   autoSincronizarRegion();
+  autoSincronizarLotto();
 }, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && store) recargar(); });
 
@@ -1626,4 +2091,5 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   if (state.view === 'gordo') cargarGordo();
   autoSincronizar();
   autoSincronizarRegion();
+  autoSincronizarLotto();
 })();

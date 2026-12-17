@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261214a';
+import { pChi2 } from './gordo.js?v=20261216a';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');

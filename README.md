@@ -70,6 +70,25 @@ Pestaña **Región**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El
 - **Carga automática:** Edge Function `supabase/functions/sync-region` cada 10 min (job `sync-region` de pg_cron). Fuentes que responden desde Supabase: El Salvador → API oficial + magayo; Honduras → DataLoto + Bolita Sabia + magayo (loto.hn y otras bloquean a los servidores). Misma regla: 2 fuentes que coinciden se guardan al momento, con una sola se espera 20 min, y nunca reemplaza un resultado guardado.
 - **Tablas:** `region_resultados` (país `HN`/`SV`, hora, fecha, número) y `region_sync_log`. Escritura manual con las funciones `guardar_resultado_region` y `borrar_resultado_region` (piden el PIN).
 
+## 🎟️ Lotto (Costa Rica)
+
+Pestaña **Lotto**: el Lotto de la JPS (5 números del 00 al 40, con Revancha), que se juega lunes, miércoles y sábado a las 7:30 p. m.
+
+- **Sugerencias:** 3 secuencias para cada sorteo nuevo. Se congelan en el servidor antes del sorteo (todos ven las mismas) y luego se comparan con el resultado.
+- **Modelo:** bayesiano Dirichlet–multinomial con todas las bolas de Lotto y Revancha. Los propios datos deciden cuánto pesa la historia; hoy es 0 % porque ninguna bola muestra ventaja, y lo honesto es tratarlas igual. Sobre eso, se filtran combinaciones con la forma de un sorteo real (suma, pares, bajos, seguidos, decenas). También se descartan las que juega mucha gente (fechas, patrones, progresiones), para no compartir el premio si pegan. Las 3 no repiten números, así cubren 15 de las 41 bolas.
+- **Honestidad:** cualquier jugada tiene 1 en 749 398 de pegar los 5 y 10,4 % de tener premio. La simulación de 2026 (447 jugadas) da lo mismo que el azar, y la app lo muestra.
+- **Estadísticas:** por tómbola (Lotto, Revancha o ambas) y periodo (30 sorteos, 2026, 2025–2026).
+  - Frecuencias con la línea del azar, mapa 00–40, calientes y fríos.
+  - Pruebas chi-cuadrado con corrección de Bonferroni: frecuencia, suma (distribución exacta), pares, bajos y decenas.
+  - Persistencia entre mitades.
+  - Parejas, con prueba fuera de muestra: el 03-15 salió 10 veces en 2026 pero solo 1 en 2025, así que fue casualidad.
+  - Seguidos y repetidos.
+- **Revisar:** elegir 5 números y ver cómo le habría ido contra los sorteos de 2025–2026, contra el último sorteo, y si tiene forma de sorteo real o de jugada popular.
+- **Resultados:** todos los sorteos, con la mejor de las 3 sugerencias y la marca de cuando alguien pegó los 5. Se pueden registrar a mano con el PIN.
+- **Fuentes:** API oficial de la JPS (`integration.jps.go.cr/api/App/lotto/...`) y Lotería y Pirámides. El historial 2025–2026 (304 sorteos) coincide entre las dos en los 10 números y su orden.
+- **Carga automática:** Edge Function `supabase/functions/sync-lotto` cada 10 min en la noche de cada sorteo (job `sync-lotto`). Si las 2 fuentes coinciden, guarda al momento; con una sola espera 20 min. Después congela las sugerencias del sorteo siguiente. `js/lotto.js` se copia igual en `supabase/functions/sync-lotto/lotto.js`; si cambias uno, copia el otro.
+- **Tablas:** `lotto_resultados`, `lotto_sugerencias` y `lotto_sync_log`. Escritura manual con `guardar_resultado_lotto` y `borrar_resultado_lotto` (piden el PIN).
+
 ## Importar la lista de jaladeras (Excel)
 
 Pestaña **Jaladeras → Importar Excel** (.xlsx, .xls o .csv). Se detecta el formato automáticamente:
@@ -92,11 +111,12 @@ css/styles.css      Estilos
 js/app.js           Pantallas e interacción
 js/logic.js         Lógica del pronóstico (sin dependencias)
 js/gordo.js         Estadística y predicción del Gordo Navideño (sin dependencias)
+js/lotto.js         Estadística, sugerencias y pruebas del Lotto (sin dependencias)
 js/store.js         Datos: Supabase o modo local
 js/excel.js         Lector de Excel
 js/config.js        URL y llave pública de Supabase
 supabase/schema.sql Esquema de la base de datos (tablas, RLS, funciones con PIN y cron)
-supabase/functions/ Edge Functions: carga automática (sync-resultados y sync-region) e IA del Gordo (gordo-ia)
+supabase/functions/ Edge Functions: carga automática (sync-resultados, sync-region y sync-lotto) e IA del Gordo (gordo-ia)
 ```
 
 Sin build: son archivos estáticos. Al publicar cambios, sube la versión `?v=` de los `import` y de `index.html` (todos iguales) para que nadie quede con archivos viejos en caché. Las librerías (supabase-js, SheetJS, canvas-confetti) se cargan desde CDN.

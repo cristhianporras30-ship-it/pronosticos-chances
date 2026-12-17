@@ -451,3 +451,92 @@ select cron.schedule(
      ); $$
 );
 -- El historial de 2026 se cargó aparte (comparado entre fuentes); la función solo agrega lo nuevo.
+
+-- =====================================================================
+--  Lotto (JPS, Costa Rica) · 5 números del 00 al 40 + Revancha
+-- =====================================================================
+create table if not exists public.lotto_resultados (
+  sorteo     int primary key,
+  fecha      date not null,
+  numeros    smallint[] not null check (cardinality(numeros) = 5 and 0 <= all (numeros) and 40 >= all (numeros)),
+  revancha   smallint[] check (revancha is null or (cardinality(revancha) = 5 and 0 <= all (revancha) and 40 >= all (revancha))),
+  premios    jsonb,   -- dosAciertos..cincoAciertos (+Revancha), acumulado y acumuladoRevancha del sorteo siguiente
+  autor      text check (autor is null or length(autor) <= 60),
+  created_at timestamptz not null default now()
+);
+create index if not exists lotto_resultados_fecha_idx on public.lotto_resultados (fecha);
+alter table public.lotto_resultados enable row level security;
+create policy "lectura publica lotto_resultados" on public.lotto_resultados for select to anon, authenticated using (true);
+
+-- Las 3 secuencias sugeridas, congeladas antes de cada sorteo (las escribe sync-lotto con la service role)
+create table if not exists public.lotto_sugerencias (
+  sorteo     int primary key,
+  fecha      date not null,
+  secuencias jsonb not null,
+  modelo     jsonb,
+  created_at timestamptz not null default now()
+);
+alter table public.lotto_sugerencias enable row level security;
+create policy "lectura publica lotto_sugerencias" on public.lotto_sugerencias for select to anon, authenticated using (true);
+
+create table if not exists public.lotto_sync_log (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  insertados int not null default 0,
+  detalle jsonb not null default '{}'::jsonb,
+  errores jsonb not null default '[]'::jsonb
+);
+create index if not exists lotto_sync_log_created_idx on public.lotto_sync_log (created_at desc);
+alter table public.lotto_sync_log enable row level security;
+create policy "lectura publica lotto_sync_log" on public.lotto_sync_log for select to anon, authenticated using (true);
+
+create or replace function public.guardar_resultado_lotto(
+  p_pin text, p_sorteo int, p_fecha date, p_numeros int[], p_revancha int[])
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r public.lotto_resultados; e text := privado.revisar_pin(p_pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  if (select count(distinct x) from unnest(p_numeros) x) <> 5 then
+    return jsonb_build_object('error', 'Los 5 números del Lotto deben ser distintos');
+  end if;
+  if p_revancha is not null and (select count(distinct x) from unnest(p_revancha) x) <> 5 then
+    return jsonb_build_object('error', 'Los 5 números de la Revancha deben ser distintos');
+  end if;
+  insert into public.lotto_resultados (sorteo, fecha, numeros, revancha, autor)
+  values (p_sorteo, p_fecha, p_numeros::smallint[], p_revancha::smallint[], 'Manual')
+  on conflict (sorteo) do update
+    set fecha = excluded.fecha, numeros = excluded.numeros, revancha = excluded.revancha, autor = excluded.autor, created_at = now()
+  returning * into r;
+  return jsonb_build_object('ok', true, 'data', to_jsonb(r));
+exception when check_violation then
+  return jsonb_build_object('error', 'Los números deben ir del 00 al 40');
+end;
+$$;
+
+create or replace function public.borrar_resultado_lotto(p_pin text, p_sorteo int)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  delete from public.lotto_resultados where sorteo = p_sorteo;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke execute on function public.guardar_resultado_lotto(text, int, date, int[], int[]), public.borrar_resultado_lotto(text, int) from public;
+grant execute on function public.guardar_resultado_lotto(text, int, date, int[], int[]), public.borrar_resultado_lotto(text, int) to anon, authenticated;
+
+alter publication supabase_realtime add table public.lotto_resultados, public.lotto_sugerencias;
+
+-- Carga automática (supabase/functions/sync-lotto): sorteos lun/mié/sáb 7:30 p. m. CR = 01:30 UTC mar/jue/dom
+select cron.schedule(
+  'sync-lotto',
+  '*/10 1-4 * * 0,2,4',
+  $$ select net.http_post(
+       url := 'https://<PROYECTO>.supabase.co/functions/v1/sync-lotto',
+       headers := '{"Content-Type":"application/json","apikey":"<PUBLISHABLE_KEY>"}'::jsonb,
+       body := '{}'::jsonb,
+       timeout_milliseconds := 60000
+     ); $$
+);
+-- El historial 2025-2026 se cargó aparte (API de la JPS comparada sorteo por sorteo con Lotería y Pirámides).
