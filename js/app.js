@@ -1,8 +1,8 @@
-import { crearStore, PinError } from './store.js?v=20261216a';
-import * as L from './logic.js?v=20261216a';
-import { leerArchivoJaladeras } from './excel.js?v=20261216a';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261216a';
-import * as Lt from './lotto.js?v=20261216a';
+import { crearStore, PinError } from './store.js?v=20261216b';
+import * as L from './logic.js?v=20261216b';
+import { leerArchivoJaladeras } from './excel.js?v=20261216b';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261216b';
+import * as Lt from './lotto.js?v=20261216b';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -1348,7 +1348,8 @@ function renderGordo() {
       <span class="eyebrow">Pick del estadístico</span>
       ${ball(p.numero, 'xl', 'gold')}
       <div class="serie-tag">Serie <b>${p.serie}</b></div>
-      <p>El modelo le da <b>${pct(p.pModelo)}</b> contra <b>1%</b> del azar puro.</p>
+      <p>${a.eb.num.peso > 0 ? `El modelo le da <b>${pct(p.pModelo)}</b> contra <b>1%</b> del azar puro.`
+        : `Todos tienen <b>1%</b>: el modelo no encuentra favoritos. Va el que más ha ganado (${p.veces} veces).`}</p>
     </div>
   </section>
 
@@ -1431,8 +1432,10 @@ function renderGordo() {
     <h3>${I('info')} Cómo se calculó</h3>
     <ul>
       <li><b>Datos:</b> los ${a.N} premios mayores desde ${a.desde} (frecuencias publicadas por la prensa con datos de la JPS) y ${a.series.length} series confirmadas.</li>
-      <li><b>Modelo bayesiano:</b> cada número parte con la misma probabilidad y se ajusta con su historia: (1 + premios) / (100 + ${a.N}). Se combina con la terminación y la decena del número.</li>
-      <li><b>Pick:</b> el número con mayor probabilidad del modelo (${p.numero}). La diferencia con el 1% del azar es pequeña porque hay pocos datos.</li>
+      <li><b>Modelo bayesiano empírico (Dirichlet–multinomial):</b> el mismo del Lotto. Los propios datos deciden cuánto pesa la historia: solo se le cree si explica los premios mejor que el azar puro.
+        Con los ${a.N} sorteos, la historia pesa <b>${pct(a.eb.num.peso, 0)}</b> en los números, <b>${pct(a.eb.term.peso, 0)}</b> en las terminaciones y <b>${pct(a.eb.dec.peso, 0)}</b> en las decenas${a.eb.num.peso || a.eb.term.peso || a.eb.dec.peso ? '' : ': ningún número tiene ventaja real, así que todos quedan en 1%'}.</li>
+      <li><b>Pick:</b> ${a.eb.num.peso > 0 ? `el número con mayor probabilidad del modelo (${p.numero}).` : `como todos empatan, se escoge el que más veces ha ganado (${p.numero}, ${p.veces} veces). No tiene más probabilidad: es la elección para divertirse.`}
+        La serie toma el dígito más frecuente de cada posición. La quiniela se sortea con el modelo, con una semilla fija por año.</li>
       <li><b>Pruebas:</b> chi-cuadrado para terminaciones y decenas, y una comparación con la distribución de Poisson: si el sorteo es justo, así deberían verse los números.</li>
       <li><b>IA:</b> modelo de lenguaje gratuito (Pollinations). Recibe solo estas estadísticas; no tiene información secreta.</li>
     </ul>

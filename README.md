@@ -51,7 +51,7 @@ Si alguna página cambia su diseño, la revisión dejará de encontrar números 
 Pestaña **Gordo**: predicción estadística del premio mayor del Gordo Navideño de la JPS (este año: domingo 20 de diciembre, 7:30 p. m.).
 
 - **Datos:** 66 premios mayores desde 1960 (frecuencia de cada número 00–99) y el número y la serie por año cuando hay al menos dos fuentes que coinciden (tablas `gordo_historico` y `gordo_frecuencia`).
-- **Modelo:** bayesiano (Dirichlet con prior uniforme): `(1 + premios) / (100 + 66)`, combinado con la terminación y la decena. El número con mayor probabilidad es el *pick del estadístico*; la serie toma el dígito más frecuente por posición.
+- **Modelo:** bayes empírico Dirichlet–multinomial (el mismo del Lotto). La concentración α se estima con los datos, así que ellos deciden cuánto pesa la historia; se combina número, terminación y decena. Con los 66 sorteos la historia pesa 0 % (varianza/media = 0,96, como el azar puro) y todos los números quedan en 1 %. El *pick del estadístico* es el de mayor probabilidad y, si empatan, el que más veces ha ganado; la serie toma el dígito más frecuente por posición.
 - **Pruebas:** chi-cuadrado de terminaciones y decenas y comparación con Poisson. Resultado: el sorteo se comporta como azar puro (cada número tiene 1 en 100; con serie, 1 en 100 000). La app lo dice claramente.
 - **Quiniela del grupo:** 6 combinaciones (el pick + 5 sorteadas con el modelo, siempre las mismas en el año).
 - **La IA opina:** la Edge Function `supabase/functions/gordo-ia` manda las estadísticas a una IA gratuita ([Pollinations](https://pollinations.ai), sin llave) y guarda su número, serie y razonamiento en `gordo_ia`. Máximo una opinión nueva cada 10 min para todos.

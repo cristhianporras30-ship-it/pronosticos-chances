@@ -3,9 +3,9 @@
 // Datos: frecuencia de cada número 00–99 como premio mayor (1960 en adelante)
 // e historial por año (número y, cuando se conoce, la serie).
 //
-// Modelo: suavizado bayesiano (Dirichlet–multinomial). Con prior uniforme α=1 la probabilidad
-// estimada de cada número es (1 + veces) / (100 + N). Se combina con la misma estimación por
-// terminación y por decena para desempatar. Es un modelo para divertirse: el sorteo es aleatorio.
+// Modelo: bayes empírico Dirichlet–multinomial (ebSimetrico). La concentración α se estima con los
+// propios datos, así que ellos deciden cuánto pesa la historia: si no hay favoritos, todos quedan en 1 %.
+// Se combina la estimación por número, terminación y decena. El sorteo es aleatorio.
 
 export const GORDO_2026 = { anio: 2026, fecha: '2026-12-20', hora: '19:30' };
 
@@ -66,6 +66,29 @@ function elegir(pesos, rnd) {
 }
 const factorial = (k) => (k <= 1 ? 1 : k * factorial(k - 1));
 
+// ---------------------------------------------------------------- Bayes empírico
+/**
+ * Dirichlet–multinomial simétrico con α estimado por máxima verosimilitud marginal (bayes empírico).
+ * Compara una rejilla de α (10^-1 … 10^4) contra el modelo uniforme (α → ∞, cada categoría 1/K).
+ * Si ningún α explica los datos mejor que el azar puro, la historia pesa 0 %.
+ * La probabilidad de la categoría i es (α + cᵢ) / (Kα + N); el peso de la historia es N / (N + Kα).
+ */
+export function ebSimetrico(conteos) {
+  const K = conteos.length, N = conteos.reduce((a, b) => a + b, 0);
+  const uniforme = conteos.map(() => 1 / K);
+  if (!N) return { p: uniforme, alfa: null, peso: 0, logBF: 0, N, K };
+  const lmU = N * Math.log(1 / K); // misma secuencia observada bajo el azar puro
+  const lm = (a) => lnGamma(K * a) - lnGamma(K * a + N) + conteos.reduce((s, c) => s + lnGamma(a + c) - lnGamma(a), 0);
+  let mejor = { alfa: null, l: lmU };
+  for (let e = -1; e <= 4.0001; e += 0.05) {
+    const a = 10 ** e, l = lm(a);
+    if (l > mejor.l + 1e-9) mejor = { alfa: a, l };
+  }
+  if (mejor.alfa === null) return { p: uniforme, alfa: null, peso: 0, logBF: 0, N, K };
+  const a = mejor.alfa;
+  return { p: conteos.map((c) => (a + c) / (K * a + N)), alfa: a, peso: N / (N + K * a), logBF: mejor.l - lmU, N, K };
+}
+
 // ---------------------------------------------------------------- Análisis
 /**
  * @param frecuencia [{numero:'00', veces:n, desde, hasta}]
@@ -78,12 +101,11 @@ export function analizarGordo(frecuencia, historico, { semilla = GORDO_2026.anio
   const desde = Math.min(...frecuencia.map((f) => f.desde ?? 1960));
   const hasta = Math.max(...frecuencia.map((f) => f.hasta ?? 0));
 
-  // Probabilidad suavizada por número, terminación y decena
-  const pNum = veces.map((c) => (1 + c) / (100 + N));
+  // Probabilidad por número, terminación y decena: los datos deciden cuánto pesa la historia
   const term = Array(10).fill(0), dec = Array(10).fill(0);
   veces.forEach((c, i) => { term[i % 10] += c; dec[Math.floor(i / 10)] += c; });
-  const pTerm = term.map((c) => (1 + c) / (10 + N));
-  const pDec = dec.map((c) => (1 + c) / (10 + N));
+  const ebNum = ebSimetrico(veces), ebTerm = ebSimetrico(term), ebDec = ebSimetrico(dec);
+  const pNum = ebNum.p, pTerm = ebTerm.p, pDec = ebDec.p;
   // Modelo combinado (media geométrica normalizada)
   const crudo = veces.map((_, i) => Math.cbrt(pNum[i] * pTerm[i % 10] * pDec[Math.floor(i / 10)]));
   const sumaC = crudo.reduce((a, b) => a + b, 0);
@@ -110,7 +132,8 @@ export function analizarGordo(frecuencia, historico, { semilla = GORDO_2026.anio
   });
   const global = Array(10).fill(0);
   posiciones.forEach((c) => c.forEach((v, d) => { global[d] += v; }));
-  const pPos = posiciones.map((c) => c.map((v) => (1 + v) / (10 + series.length)));
+  const ebPos = posiciones.map((c) => ebSimetrico(c));
+  const pPos = ebPos.map((e) => e.p);
   const mejorDigito = (c) => [...c.keys()].sort((a, b) => c[b] - c[a] || global[b] - global[a] || a - b)[0];
   const seriePred = posiciones.map(mejorDigito).join('');
 
@@ -132,6 +155,7 @@ export function analizarGordo(frecuencia, historico, { semilla = GORDO_2026.anio
   const pred = orden[0];
   return {
     N, desde, hasta, veces, pNum, pModelo, top, orden,
+    eb: { num: ebNum, term: ebTerm, dec: ebDec, pos: ebPos },
     term, dec, pruebaTerm: chiUniforme(term), pruebaDec: chiUniforme(dec),
     dispersion, lambda,
     pares: veces.reduce((s, c, i) => s + (i % 2 === 0 ? c : 0), 0),
@@ -161,6 +185,8 @@ export function resumenParaIA(a) {
     chi2_terminaciones: { chi2: +a.pruebaTerm.chi2.toFixed(2), p: +a.pruebaTerm.p.toFixed(3) },
     chi2_decenas: { chi2: +a.pruebaDec.chi2.toFixed(2), p: +a.pruebaDec.p.toFixed(3) },
     ultimos_anios: a.historico.filter((h) => h.anio >= 2008).map((h) => `${h.anio}: ${h.numero}${h.serie ? ' serie ' + h.serie : ''}`),
+    modelo: 'Bayes empírico Dirichlet–multinomial: los datos deciden cuánto pesa la historia',
+    peso_historia: { numeros: `${Math.round(a.eb.num.peso * 100)}%`, terminaciones: `${Math.round(a.eb.term.peso * 100)}%`, decenas: `${Math.round(a.eb.dec.peso * 100)}%` },
     modelo_top5: a.top.slice(0, 5).map((t) => `${t.numero} (${(t.p * 100).toFixed(2)}%)`),
     prediccion_modelo: `${a.prediccion.numero} serie ${a.prediccion.serie}`,
   };
