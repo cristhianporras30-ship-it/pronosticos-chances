@@ -392,7 +392,7 @@ create table if not exists public.region_resultados (
   autor      text check (autor is null or length(autor) <= 60),
   created_at timestamptz not null default now(),
   unique (pais, hora, fecha),
-  check ((pais = 'HN' and hora in ('11:00', '15:00', '21:00')) or (pais = 'SV' and hora in ('11:00', '21:00'))
+  check ((pais = 'HN' and hora in ('11:00', '15:00', '21:00')) or (pais = 'SV' and (hora in ('11:00', '21:00') or (hora = '18:00' and fecha >= '2026-08-24'))) -- 6 PM: desde el 24 ago 2026
     or (pais = 'PC' and (hora in ('11:30', '16:00') or (hora = '22:00' and extract(dow from fecha) in (5, 6)))))
 );
 create index if not exists region_resultados_fecha_idx on public.region_resultados (fecha);

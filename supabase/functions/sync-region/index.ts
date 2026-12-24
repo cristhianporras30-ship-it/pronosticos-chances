@@ -1,4 +1,4 @@
-// Sincroniza La Diaria de Honduras (11 AM, 3 PM, 9 PM) y El Salvador (11 AM, 9 PM).
+// Sincroniza La Diaria de Honduras (11 AM, 3 PM, 9 PM) y El Salvador (11 AM, 6 PM, 9 PM).
 //  · El Salvador: API oficial de Loto (loto.sv) + magayo.
 //  · Honduras:    DataLoto (datalotohn.com) + Bolita Sabia + magayo (loto.hn bloquea a los servidores).
 //  · Papa Caliente (Costa Rica, 11:30 AM, 4 PM y viernes/sábado 10 PM): loteriascostarica.com + resultadosloterias.net.
@@ -11,7 +11,7 @@ import { CAMPOS_HN, indexar, parseBolita, parseDataLoto, parseLotoSV, parseMagay
 
 type Pais = 'HN' | 'SV' | 'PC';
 type Fila = { fecha: string; hora: string; numero: string };
-const HORAS: Record<Pais, string[]> = { HN: ['11:00', '15:00', '21:00'], SV: ['11:00', '21:00'], PC: ['11:30', '16:00', '22:00'] };
+const HORAS: Record<Pais, string[]> = { HN: ['11:00', '15:00', '21:00'], SV: ['11:00', '18:00', '21:00'], PC: ['11:30', '16:00', '22:00'] };
 const NOMBRE: Record<Pais, string> = { HN: 'Honduras', SV: 'El Salvador', PC: 'Papa Caliente' };
 /** La Papa de las 10 PM solo juega viernes y sábado. */
 const juega = (pais: Pais, hora: string, fecha: string) =>

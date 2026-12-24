@@ -73,12 +73,12 @@ Pestaña **Gordo**: predicción estadística del premio mayor del Gordo Navideñ
 
 ## 🌎 Honduras y El Salvador
 
-Pestaña **Otros**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El Salvador** (11 AM y 9 PM). Va aparte de la cadena principal (CR/Nica): cada país forma su propia cadena.
+Pestaña **Otros**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El Salvador** (11 AM, 6 PM desde el 24 de agosto de 2026, y 9 PM). Va aparte de la cadena principal (CR/Nica): cada país forma su propia cadena.
 
 - **Pronóstico:** igual que en Hoy, con la misma jaladera y el mismo modelo estadístico, entrenado solo con los resultados de ese país. El primer sorteo del día usa los del día anterior; los demás, los anteriores del mismo día.
 - **Estadísticas:** los que más salen (con la línea del azar), mapa 00–99, calientes y fríos (sorteos sin salir), los más repetidos por horario, terminaciones y decenas con prueba chi-cuadrado, y la tabla del modelo. Periodo de 30 días, 90 días o todo.
 - **Resultados:** tabla por día; tocar un número abre su pronóstico. Se pueden corregir o registrar a mano con el PIN.
-- **Historial:** todo 2026 cargado y comparado entre fuentes (Honduras: DataLoto, Resultados Loterías, magayo y Bolita Sabia; El Salvador: API oficial de loto.sv, DataLoto SV, Resultados Loterías y magayo). Donde no coincidían se usó el dato que confirmaba una tercera fuente. La API oficial de El Salvador devuelve `null` cuando sale el **00**.
+- **Historial:** todo 2026 cargado y comparado entre fuentes (Honduras: DataLoto, Resultados Loterías, magayo y Bolita Sabia; El Salvador: API oficial de loto.sv, DataLoto SV, Resultados Loterías y magayo). Donde no coincidían se usó el dato que confirmaba una tercera fuente. La API oficial de El Salvador devuelve `null` cuando sale el **00**. Los de las 6 PM: 121 resultados (falta el 28 de agosto, sin dato; el 16 de diciembre la oficial dice 73 y magayo 45: se usó la oficial).
 - **Carga automática:** Edge Function `supabase/functions/sync-region` cada 10 min (job `sync-region` de pg_cron). Fuentes que responden desde Supabase: El Salvador → API oficial + magayo; Honduras → DataLoto + Bolita Sabia + magayo (loto.hn y otras bloquean a los servidores). Misma regla: 2 fuentes que coinciden se guardan al momento, con una sola se espera 20 min, y nunca reemplaza un resultado guardado.
 - **En Hoy:** los resultados de Honduras y El Salvador salen debajo de la cadena del día **solo como información** (`renderInformativos`); no entran en los pronósticos de Nicaragua, Costa Rica ni Papa.
 - **Tablas:** `region_resultados` (país `HN`/`SV`, hora, fecha, número) y `region_sync_log`. Escritura manual con las funciones `guardar_resultado_region` y `borrar_resultado_region` (piden el PIN).

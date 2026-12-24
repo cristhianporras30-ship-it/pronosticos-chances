@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261223e';
+import { pChi2 } from './gordo.js?v=20261223f';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -89,7 +89,7 @@ export function paisesActivos(sorteos) {
 }
 
 /** ¿El sorteo se juega ese día? (`dias` = días de la semana, 0 domingo … 6 sábado; sin `dias` juega siempre) */
-export const juegaEn = (s, fecha) => !s.dias || s.dias.includes(parseISO(fecha).getDay());
+export const juegaEn = (s, fecha) => (!s.desde || fecha >= s.desde) && (!s.dias || s.dias.includes(parseISO(fecha).getDay()));
 
 /**
  * Sorteos que alimentan el pronóstico de `s` en `fecha` (cadena con todos los países):
@@ -325,13 +325,14 @@ export const REGION = {
   // La Papa de las 10 PM solo juega viernes (5) y sábado (6)
   PC: { cod: 'PC', nombre: 'Papa Caliente', color: '#fb923c', horas: ['11:30', '16:00', '22:00'], dias: { '22:00': [5, 6] }, soloRecibe: true },
   HN: { cod: 'HN', nombre: 'Honduras', color: '#2dd4bf', horas: ['11:00', '15:00', '21:00'] },
-  SV: { cod: 'SV', nombre: 'El Salvador', color: '#818cf8', horas: ['11:00', '21:00'] },
+  // El sorteo de las 6 PM empezó el 24 de agosto de 2026
+  SV: { cod: 'SV', nombre: 'El Salvador', color: '#818cf8', horas: ['11:00', '18:00', '21:00'], desde: { '18:00': '2026-08-24' } },
 };
 
 /** Sorteos de un país de la región con la misma forma que los de la tabla `sorteos`. */
 export function sorteosRegion(cod) {
   const r = REGION[cod];
-  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true, dias: r.dias?.[hora], soloRecibe: !!r.soloRecibe }));
+  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true, dias: r.dias?.[hora], desde: r.desde?.[hora], soloRecibe: !!r.soloRecibe }));
 }
 /** Filas de `region_resultados` de un país → resultados con `sorteo_id` como los principales. */
 export function resultadosRegion(filas, cod) {

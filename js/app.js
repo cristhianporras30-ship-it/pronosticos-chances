@@ -1,8 +1,8 @@
-import { crearStore, PinError } from './store.js?v=20261223e';
-import * as L from './logic.js?v=20261223e';
-import { leerArchivoJaladeras } from './excel.js?v=20261223e';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223e';
-import * as Lt from './lotto.js?v=20261223e';
+import { crearStore, PinError } from './store.js?v=20261223f';
+import * as L from './logic.js?v=20261223f';
+import { leerArchivoJaladeras } from './excel.js?v=20261223f';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223f';
+import * as Lt from './lotto.js?v=20261223f';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -355,7 +355,7 @@ function renderInformativos() {
   if (!items.length) return '';
   return `<div class="info-reg">
     <div class="ir-head"><b>Honduras y El Salvador</b><span class="badge">Solo informativo</span><small>No cuentan para Nicaragua, Costa Rica ni Papa.</small></div>
-    <div class="ir-track">${items.map(({ s, ctx }) => {
+    <div class="ir-track" style="--n:${items.length}">${items.map(({ s, ctx }) => {
       const st = estadoSorteo(s, f, ctx);
       const txt = st.r ? '' : st.tipo === 'futuro' ? (f === L.hoyISO() ? `en ${L.fmtFalta(st.min)}` : 'Programado') : 'Sin resultado';
       return `<button class="ir" style="--c:${s.color}" data-act="verRegion" data-v="${ctx.cod}" data-id="${s.id}" aria-label="${esc(s.pais)} ${L.fmtHora(s.hora)}: ${st.r ? st.r.numero : txt}. Ver en Otros">
@@ -895,7 +895,7 @@ function renderRegionStats(ctx) {
           la app los busca cada 10 minutos en loteriascostarica.com y resultadosloterias.net, pero esas páginas a veces rechazan la consulta automática; si falta alguno, se registra a mano. El de las 10 PM solo lo publica una página.</li>
         <li><b>Historial:</b> todo 2026, comparado día por día entre las dos páginas. Los pocos resultados en que no coinciden se dejaron en blanco; si sabes cuál salió, puedes registrarlo a mano.</li>` : `<li><b>Resultados:</b> La Diaria de Loto ${esc(nombre)}${ctx.cod === 'SV' ? ' (sorteos de 11 AM y 9 PM)' : ' (11 AM, 3 PM y 9 PM)'}. Se cargan solos cada 10 minutos cuando dos páginas coinciden
           (${ctx.cod === 'SV' ? 'la página oficial de Loto El Salvador y magayo' : 'DataLoto, Bolita Sabia y magayo'}); con una sola fuente se espera 20 minutos.</li>
-        <li><b>Historial:</b> todo 2026, comparado entre dos o tres páginas antes de cargarlo; donde no coincidían se usó el dato que confirmaba una tercera${ctx.cod === 'SV' ? ' o la página oficial' : ''}.</li>`}
+        <li><b>Historial:</b> todo 2026, comparado entre dos o tres páginas antes de cargarlo; donde no coincidían se usó el dato que confirmaba una tercera${ctx.cod === 'SV' ? ' o la página oficial. El sorteo de las 6 PM existe desde el 24 de agosto de 2026' : ''}.</li>`}
         <li><b>Pronóstico:</b> la jaladera que tengas elegida y el mismo modelo del grupo, entrenados solo con los resultados de ${esc(nombre)}.</li>
       </ul>
     </div>`;
