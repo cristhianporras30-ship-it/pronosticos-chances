@@ -1116,3 +1116,35 @@ input[type=color] { width: 36px; height: 32px; padding: 0; border: 0; background
   .rp-txt { flex: none; }
   .rp-txt b { font-size: 13.5px; white-space: normal; }
 }
+
+/* Honduras y El Salvador en la cadena de Hoy (solo informativo) */
+.info-reg { margin-top: 14px; padding: 12px 4px 0; border-top: 1px dashed var(--border); }
+.ir-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 10px; font-size: 13.5px; }
+.ir-head small { font-size: 12px; color: var(--muted); }
+.ir-track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.ir { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border-radius: 14px; border: 1px dashed color-mix(in oklab, var(--c) 40%, transparent); background: rgba(0,0,0,.16); color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.ir:hover { border-style: solid; }
+.ir-txt { display: grid; line-height: 1.3; min-width: 0; }
+.ir-txt b { font-size: 12.5px; white-space: nowrap; }
+.ir-txt small { font-size: 11px; color: var(--muted); }
+
+/* Valor de la jugada del Lotto según el acumulado */
+.valor-card { margin-bottom: 14px; }
+.valor { padding: 12px 0; border-top: 1px solid var(--border); }
+.valor-top { display: flex; align-items: center; gap: 8px; }
+.valor-top b { font-size: 15px; }
+.valor-top strong { margin-left: auto; font-size: 22px; font-variant-numeric: tabular-nums; }
+.valor-bar { position: relative; height: 10px; margin: 8px 0; border-radius: 6px; background: rgba(255,255,255,.07); }
+.valor-bar i { display: block; height: 100%; border-radius: 6px; background: var(--c); }
+.valor-bar em { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); }
+.valor > small { font-size: 12.5px; color: var(--muted); }
+.valor > small b { color: var(--text); }
+.valor-nota { display: flex; gap: 8px; margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.valor-nota .ico { flex: none; width: 15px; height: 15px; margin-top: 2px; }
+@media (max-width: 760px) {
+  .ir-track { gap: 6px; }
+  .ir { flex-direction: column; gap: 6px; padding: 8px 2px; text-align: center; }
+  .ir-txt { justify-items: center; }
+  .ir-txt b { font-size: 11.5px; }
+  .ir-txt small { font-size: 10px; line-height: 1.2; }
+}

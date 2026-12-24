@@ -80,6 +80,7 @@ Pestaña **Otros**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El S
 - **Resultados:** tabla por día; tocar un número abre su pronóstico. Se pueden corregir o registrar a mano con el PIN.
 - **Historial:** todo 2026 cargado y comparado entre fuentes (Honduras: DataLoto, Resultados Loterías, magayo y Bolita Sabia; El Salvador: API oficial de loto.sv, DataLoto SV, Resultados Loterías y magayo). Donde no coincidían se usó el dato que confirmaba una tercera fuente. La API oficial de El Salvador devuelve `null` cuando sale el **00**.
 - **Carga automática:** Edge Function `supabase/functions/sync-region` cada 10 min (job `sync-region` de pg_cron). Fuentes que responden desde Supabase: El Salvador → API oficial + magayo; Honduras → DataLoto + Bolita Sabia + magayo (loto.hn y otras bloquean a los servidores). Misma regla: 2 fuentes que coinciden se guardan al momento, con una sola se espera 20 min, y nunca reemplaza un resultado guardado.
+- **En Hoy:** los resultados de Honduras y El Salvador salen debajo de la cadena del día **solo como información** (`renderInformativos`); no entran en los pronósticos de Nicaragua, Costa Rica ni Papa.
 - **Tablas:** `region_resultados` (país `HN`/`SV`, hora, fecha, número) y `region_sync_log`. Escritura manual con las funciones `guardar_resultado_region` y `borrar_resultado_region` (piden el PIN).
 
 ## 🥔 Papa Caliente (Costa Rica)
@@ -99,6 +100,7 @@ Pestaña **Lotto**: el Lotto de la JPS (5 números del 00 al 40, con Revancha), 
 - **Sugerencias:** 3 secuencias para cada sorteo nuevo. Se congelan en el servidor antes del sorteo (todos ven las mismas) y luego se comparan con el resultado.
 - **Modelo:** bayesiano Dirichlet–multinomial con todas las bolas de Lotto y Revancha. Los propios datos deciden cuánto pesa la historia; hoy es 0 % porque ninguna bola muestra ventaja, y lo honesto es tratarlas igual. Sobre eso, se filtran combinaciones con la forma de un sorteo real (suma, pares, bajos, seguidos, decenas). También se descartan las que juega mucha gente (fechas, patrones, progresiones), para no compartir el premio si pegan. Las 3 no repiten números, así cubren 15 de las 41 bolas.
 - **Honestidad:** cualquier jugada tiene 1 en 749 398 de pegar los 5 y 10,4 % de tener premio. La simulación de 2026 (447 jugadas) da lo mismo que el azar, y la app lo muestra.
+- **¿Cuánto vale la jugada?:** lo que devuelve en promedio cada ₡100 según el acumulado (`valorJugada` en `js/lotto.js`). Usa los precios de `PRECIO` (₡600 Lotto, ₡400 más Revancha), tomados de páginas externas y sin confirmar con la JPS. No descuenta impuestos ni premio compartido.
 - **Estadísticas:** por tómbola (Lotto, Revancha o ambas) y periodo (30 sorteos, 2026, 2025–2026).
   - Frecuencias con la línea del azar, mapa 00–40, calientes y fríos.
   - Pruebas chi-cuadrado con corrección de Bonferroni: frecuencia, suma (distribución exacta), pares, bajos y decenas.

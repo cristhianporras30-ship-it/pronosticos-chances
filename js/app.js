@@ -1,8 +1,8 @@
-import { crearStore, PinError } from './store.js?v=20261223d';
-import * as L from './logic.js?v=20261223d';
-import { leerArchivoJaladeras } from './excel.js?v=20261223d';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223d';
-import * as Lt from './lotto.js?v=20261223d';
+import { crearStore, PinError } from './store.js?v=20261223e';
+import * as L from './logic.js?v=20261223e';
+import { leerArchivoJaladeras } from './excel.js?v=20261223e';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223e';
+import * as Lt from './lotto.js?v=20261223e';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -343,6 +343,25 @@ function renderCadena(proxId) {
       <span class="chain-meta">${hechos} de ${cad.length} registrados</span></div>
     <div class="chain-track" style="--n:${cad.length}">${cad.map((s) => renderPill(s, s.id === proxId, ctxHoy(s))).join('')}</div>
     ${selPapa ? `<p class="chain-nota">${I('info')}<span>${NOTA_PAPA}</span></p>${avisoPapa()}` : ''}
+    ${renderInformativos()}
+  </div>`;
+}
+
+/** Honduras y El Salvador dentro de la cadena de Hoy: solo para verlos, no entran en ningún cálculo. */
+function renderInformativos() {
+  const f = state.fecha;
+  const items = ['HN', 'SV'].map((cod) => ctxRegion(cod)).filter(Boolean).flatMap((ctx) => ctx.sorteos.filter((s) => L.juegaEn(s, f)).map((s) => ({ s, ctx })))
+    .sort((a, b) => a.s.hora.localeCompare(b.s.hora));
+  if (!items.length) return '';
+  return `<div class="info-reg">
+    <div class="ir-head"><b>Honduras y El Salvador</b><span class="badge">Solo informativo</span><small>No cuentan para Nicaragua, Costa Rica ni Papa.</small></div>
+    <div class="ir-track">${items.map(({ s, ctx }) => {
+      const st = estadoSorteo(s, f, ctx);
+      const txt = st.r ? '' : st.tipo === 'futuro' ? (f === L.hoyISO() ? `en ${L.fmtFalta(st.min)}` : 'Programado') : 'Sin resultado';
+      return `<button class="ir" style="--c:${s.color}" data-act="verRegion" data-v="${ctx.cod}" data-id="${s.id}" aria-label="${esc(s.pais)} ${L.fmtHora(s.hora)}: ${st.r ? st.r.numero : txt}. Ver en Otros">
+        ${st.r ? ball(st.r.numero, 'sm') : ballVacia('sm')}
+        <span class="ir-txt"><span class="pill-pais"><i></i>${esc(corto(s.pais))}</span><b>${L.fmtHora(s.hora)}</b>${txt ? `<small>${txt}</small>` : ''}</span></button>`;
+    }).join('')}</div>
   </div>`;
 }
 
@@ -1066,6 +1085,32 @@ function renderLotto() {
   ${body}`;
 }
 
+/** Tarjeta "¿Cuánto vale la jugada hoy?": lo que devuelve en promedio cada ₡100 según el acumulado. */
+function renderLottoValor() {
+  const T = state.lotto, p = T.sorteos.at(-1).premios || {};
+  if (!p.acumulado) return '';
+  const previos = T.sorteos.slice(0, -1).map((s) => s.premios).filter((x) => x?.acumulado);
+  const filas = [['lotto', 'Lotto', LOTTO_COL, 'acumulado', `₡${Lt.PRECIO.lotto}`], ['revancha', 'Revancha', REV_COL, 'acumuladoRevancha', `₡${Lt.PRECIO.revancha} más`]]
+    .filter(([, , , campo]) => p[campo]).map(([juego, nombre, col, campo, precio]) => {
+      const v = Lt.valorJugada(juego, p[campo]);
+      const altos = previos.length ? previos.filter((x) => x[campo] < p[campo]).length / previos.length : 0.5;
+      const nivel = v.por100 >= 100 ? ['Se empareja', 'ok'] : altos >= 0.8 ? ['Acumulado alto', 'gold'] : altos >= 0.3 ? ['Acumulado normal', ''] : ['Acumulado bajo', ''];
+      return { nombre, col, precio, v, altos, nivel, acum: p[campo] };
+    });
+  const max = Math.max(125, ...filas.map((x) => x.v.por100 * 1.05));
+  return `<div class="card valor-card">
+    <h3>${I('target')} ¿Cuánto vale la jugada en este sorteo?</h3>
+    <p class="sub">Lo que devuelve en promedio cada <b>₡100</b> jugados. Sube cuando crece el acumulado; no dice qué números van a salir.</p>
+    ${filas.map((x) => `<div class="valor" style="--c:${x.col}">
+      <div class="valor-top"><b>${x.nombre}</b><small class="muted">${x.precio}</small><span class="badge ${x.nivel[1]}">${x.nivel[0]}</span><strong>₡${Math.round(x.v.por100)}</strong></div>
+      <div class="valor-bar" role="img" aria-label="${x.nombre}: devuelve ₡${Math.round(x.v.por100)} de cada ₡100"><i style="width:${Math.min(100, (x.v.por100 / max) * 100).toFixed(1)}%"></i><em style="left:${((100 / max) * 100).toFixed(1)}%"></em></div>
+      <small>Acumulado de ${colones(x.acum)} · se empareja con <b>${colones(x.v.empareja)}</b> · más alto que en el ${pct(x.altos, 0)} de los sorteos desde 2025</small>
+    </div>`).join('')}
+    <p class="valor-nota">${I('info')}<span>La raya marca ₡100, donde se recuperaría lo jugado <b>en promedio</b>. Casi todo ese promedio viene de un premio de 1 en 749 398: sin él, cada ₡100 devuelve unos ₡${Math.round(filas[0].v.menores)}, así que lo normal es perder.
+      No descuenta impuestos ni que el premio se comparta. Los precios no están confirmados con la JPS.</span></p>
+  </div>`;
+}
+
 function renderLottoSugerencias() {
   const T = state.lotto, g = lottoSugerencias(), m = lottoModelo(), reg = lottoRegistro();
   const p = T.sorteos.at(-1).premios || {};
@@ -1089,6 +1134,7 @@ function renderLottoSugerencias() {
       <div class="sug-balls">${q.nums.map((n) => ball(LN(n), 'md', 'gold')).join('')}</div>
     </div>`).join('')}
   </div>
+  ${renderLottoValor()}
   <div class="card lotto-faq">
     <h3>${I('info')} ¿Estos números cambian?</h3>
     <ul>
@@ -2240,6 +2286,7 @@ const ACCIONES = {
   gordoRecargar: () => cargarGordo(true),
   // Honduras y El Salvador
   regPais: (b) => { state.region.cod = b.dataset.v; pref.set('region', b.dataset.v); state.editando = false; state.hl = null; render(); },
+  verRegion: (b) => { state.region.cod = b.dataset.v; pref.set('region', b.dataset.v); state.region.sub = 'pronostico'; state.region.sel[b.dataset.v] = b.dataset.id; state.editando = false; state.hl = null; irVista('region'); },
   regSub: (b) => { state.region.sub = b.dataset.v; state.editando = false; render(); },
   regSel: (b) => { state.region.sel[state.region.cod] = b.dataset.id; state.editando = false; state.hl = null; render(); },
   regRango: (b) => { state.region.rango = +b.dataset.v; render(); },

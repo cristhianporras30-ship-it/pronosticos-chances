@@ -27,6 +27,20 @@ export function comb(n, k) {
 export const TOTAL_COMB = comb(N, K); // 749 398
 /** Probabilidad de acertar exactamente k números con una jugada (hipergeométrica). */
 export const probAciertos = (k) => (comb(K, k) * comb(N - K, K - k)) / TOTAL_COMB;
+
+// ---------------------------------------------------------------- Valor de la jugada según el acumulado
+/** Precio de cada jugada en colones. Tomado de páginas externas (no confirmado con la JPS): si cambia, se corrige aquí. */
+export const PRECIO = { lotto: 600, revancha: 400 };
+const FIJOS = { lotto: { 2: 600, 3: 9500, 4: 100000 }, revancha: { 2: 600, 3: 5000, 4: 50000 } };
+/**
+ * Cuánto devuelve en promedio cada ₡100 jugados con un acumulado dado (sin impuestos ni premio compartido).
+ * menores = lo que devuelven los premios fijos; empareja = acumulado con el que se recupera lo jugado en promedio.
+ */
+export function valorJugada(juego, acumulado) {
+  const fijo = Object.entries(FIJOS[juego]).reduce((s, [k, v]) => s + probAciertos(+k) * v, 0);
+  const precio = PRECIO[juego];
+  return { precio, fijo, por100: ((fijo + acumulado / TOTAL_COMB) / precio) * 100, menores: (fijo / precio) * 100, empareja: (precio - fijo) * TOTAL_COMB };
+}
 /** P(X = k) de una hipergeométrica: k "éxitos" entre K bolas sacadas, con `buenas` bolas buenas de N. */
 const hiper = (buenas, k) => (comb(buenas, k) * comb(N - buenas, K - k)) / TOTAL_COMB;
 export const ESPERADO_ACIERTOS = (K * K) / N; // 0,61 por jugada
