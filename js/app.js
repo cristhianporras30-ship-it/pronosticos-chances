@@ -1,8 +1,8 @@
-import { crearStore, PinError } from './store.js?v=20261223b';
-import * as L from './logic.js?v=20261223b';
-import { leerArchivoJaladeras } from './excel.js?v=20261223b';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223b';
-import * as Lt from './lotto.js?v=20261223b';
+import { crearStore, PinError } from './store.js?v=20261223c';
+import * as L from './logic.js?v=20261223c';
+import { leerArchivoJaladeras } from './excel.js?v=20261223c';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223c';
+import * as Lt from './lotto.js?v=20261223c';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -140,6 +140,10 @@ const CTX_MAIN = {
 };
 const resDe = (fecha, id, ctx = CTX_MAIN) => ctx.resIdx.get(L.claveRes(fecha, id)) || null;
 const sorteoPorId = (id) => state.sorteos.find((s) => s.id === id);
+/** Cadena de la vista Hoy en una fecha: los sorteos principales más Papa Caliente, en orden de hora. */
+const cadenaHoy = (f = state.fecha) => L.cadenaDe([...state.sorteos, ...(ctxRegion('PC')?.sorteos ?? [])]).filter((s) => L.juegaEn(s, f));
+/** Contexto de un sorteo de la vista Hoy (los de Papa Caliente guardan sus datos aparte). */
+const ctxHoy = (s) => (s?.soloRecibe ? { ...ctxRegion('PC'), actSel: 'sel', selId: state.selId } : CTX_MAIN);
 /** De dónde salió un resultado (solo para los cargados por el sistema; no se muestran nombres). */
 const origen = (r) => (/^Auto/.test(r.autor || '') ? 'Cargado automáticamente' : r.autor === 'Carga histórica' ? 'Carga histórica' : '');
 const hayJaladeras = () => Object.keys(state.jal).length > 0;
@@ -265,10 +269,11 @@ function estadoSorteo(s, fecha, ctx = CTX_MAIN) {
 }
 
 function seleccionPorDefecto() {
-  const act = activos();
+  const act = cadenaHoy();
   if (!act.length) return null;
   const f = state.fecha;
-  const sinRes = act.filter((s) => !resDe(f, s.id));
+  // Un resultado de Papa que no llegó no detiene la selección: no afecta a los demás
+  const sinRes = act.filter((s) => !resDe(f, s.id, ctxHoy(s)) && !(s.soloRecibe && L.minutosPara(f, s.hora) <= 0));
   if (f === L.hoyISO()) {
     return sinRes.find((s) => L.minutosPara(f, s.hora) > -180) || sinRes[0] || act[act.length - 1];
   }
@@ -276,15 +281,15 @@ function seleccionPorDefecto() {
 }
 
 function renderHoy() {
-  const act = activos();
-  if (!act.length) {
+  const act = cadenaHoy();
+  if (!activos().length) {
     return `<div class="empty" style="margin-top:30px">${I('info')}<strong>No hay sorteos activos</strong>
       <p>Agrega los sorteos que juegan en Ajustes.</p><button class="btn btn-primary" data-nav="ajustes">Ir a Ajustes</button></div>`;
   }
   if (!state.selId || !act.some((s) => s.id === state.selId)) state.selId = seleccionPorDefecto()?.id;
   const sel = act.find((s) => s.id === state.selId);
   const hoy = L.hoyISO();
-  const prox = state.fecha === hoy ? act.find((s) => !resDe(hoy, s.id) && L.minutosPara(hoy, s.hora) > 0) : null;
+  const prox = state.fecha === hoy ? act.find((s) => !resDe(hoy, s.id, ctxHoy(s)) && L.minutosPara(hoy, s.hora) > 0) : null;
 
   return `
     ${renderDayBar()}
@@ -293,7 +298,7 @@ function renderHoy() {
       <span class="muted">Importa tu Excel para ver los números probables.</span></div>
       <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button></div>` : ''}
     <section class="chains">${renderCadena(prox?.id)}</section>
-    ${sel ? renderDetalle(sel) : ''}`;
+    ${sel ? renderDetalle(sel, ctxHoy(sel)) : ''}`;
 }
 
 function renderDayBar() {
@@ -314,17 +319,28 @@ function renderDayBar() {
 const CORTOS = { 'Costa Rica': 'CR', Nicaragua: 'Nica', Honduras: 'HN', 'El Salvador': 'SV', 'Papa Caliente': 'Papa' };
 const corto = (pais) => CORTOS[pais] || pais;
 
+const NOTA_PAPA = 'Papa Caliente usa las jaladeras de los sorteos anteriores del día (Nicaragua, Costa Rica y la misma Papa). Sus resultados <b>no cuentan</b> para los demás sorteos.';
+/** Aviso con enlaces cuando falta un resultado de Papa Caliente en la fecha elegida. */
+function avisoPapa() {
+  const ctx = ctxRegion('PC'), f = state.fecha;
+  if (!ctx?.sorteos.some((s) => L.juegaEn(s, f) && !resDe(f, s.id, ctx) && L.minutosPara(f, s.hora) < -20)) return '';
+  return `<p class="chain-nota falta">${I('alert')}<span><b>Falta un resultado de Papa Caliente.</b> La app lo sigue buscando, pero estas páginas a veces no le responden.
+    Puedes verlo en <a href="https://loteriascostarica.com/" target="_blank" rel="noopener">LoteriasCostaRica</a> o <a href="https://resultadosloterias.net/resultados-loteria-la-papa/" target="_blank" rel="noopener">ResultadosLoterias</a> y registrarlo aquí abajo.</span></p>`;
+}
+
 /** Una sola cadena con todos los sorteos del día en orden de hora. */
 function renderCadena(proxId) {
   const f = state.fecha;
-  const cad = L.cadenaDe(state.sorteos);
-  const hechos = cad.filter((s) => resDe(f, s.id)).length;
+  const cad = cadenaHoy();
+  const hechos = cad.filter((s) => resDe(f, s.id, ctxHoy(s))).length;
+  const selPapa = cad.some((s) => s.soloRecibe && s.id === state.selId);
   const paises = [...new Map(cad.map((s) => [s.pais, s.color])).entries()];
   return `<div class="chain">
     <div class="chain-head"><h3>Cadena del día</h3>
       <span class="chain-paises">${paises.map(([p, c]) => `<span><i style="background:${c}"></i>${esc(p)}</span>`).join('')}</span>
       <span class="chain-meta">${hechos} de ${cad.length} registrados</span></div>
-    <div class="chain-track" style="--n:${cad.length}">${cad.map((s) => renderPill(s, s.id === proxId)).join('')}</div>
+    <div class="chain-track" style="--n:${cad.length}">${cad.map((s) => renderPill(s, s.id === proxId, ctxHoy(s))).join('')}</div>
+    ${selPapa ? `<p class="chain-nota">${I('info')}<span>${NOTA_PAPA}</span></p>${avisoPapa()}` : ''}
   </div>`;
 }
 
@@ -352,7 +368,7 @@ function renderPill(s, esProx, ctx = CTX_MAIN) {
 
 function renderDetalle(s, ctx = CTX_MAIN) {
   const f = state.fecha;
-  const grupos = L.fuentesDe(s, f, ctx.sorteos, ctx.resIdx);
+  const grupos = L.fuentesDe(s, f, ctx.cadena ?? ctx.sorteos, ctx.resIdx);
   const p = L.pronostico(grupos, state.jal);
   const pe = p.conLista ? L.pronosticoEstadistico(p, ctx.modelo(f), s.pais, f) : null;
   const r = resDe(f, s.id, ctx);
@@ -473,7 +489,7 @@ function renderPicks(p, r, pe, f, ctx = CTX_MAIN) {
       <ul class="razones">
         <li class="fuente"><span>En la jaladera del ${enListas.join(' y del ')}</span></li>
         ${razon(L.nombreCeldaJal(celda), top.fJal, datoJal)}
-        ${razon(L.nombreCeldaRec(L.celdaRec(top.recientes)).replace('30 días', `30 días en ${esc(p.fuentes[0].sorteo.pais)}`), top.fRec, datoRec)}
+        ${razon(L.nombreCeldaRec(L.celdaRec(top.recientes)).replace('30 días', `30 días en ${esc(pe.pais)}`), top.fRec, datoRec)}
       </ul>
       ${Math.abs(top.fJal - 1) < 0.005 && Math.abs(top.fRec - 1) < 0.005
         ? `<p class="desempate">Los datos todavía no muestran ventaja medible: gana por estar en ${top.count >= 2 ? `<b>${top.count} jaladeras</b>` : 'la jaladera'} y lo más arriba posible.</p>` : ''}
@@ -659,9 +675,12 @@ function procesarRegion() {
   for (const cod of Object.keys(L.REGION)) {
     const sorteos = L.sorteosRegion(cod);
     const resultados = L.resultadosRegion(R.filas, cod);
-    const resIdx = L.indexarResultados(resultados);
-    const evs = new Map(state.listas.map((l) => [l.id, L.evaluarTodo(sorteos, resultados, resIdx, l.datos)]));
-    R.datos.set(cod, { sorteos, resultados, resIdx, evs, modelos: new Map() });
+    // Papa Caliente se pronostica dentro de la cadena principal; los demás, solo con sus propios sorteos
+    const enPrincipal = L.REGION[cod].soloRecibe;
+    const cadena = enPrincipal ? [...state.sorteos, ...sorteos] : sorteos;
+    const resIdx = L.indexarResultados(enPrincipal ? [...state.resultados, ...resultados] : resultados);
+    const evs = new Map(state.listas.map((l) => [l.id, L.evaluarTodo(cadena, resultados, resIdx, l.datos)]));
+    R.datos.set(cod, { sorteos, cadena, resultados, resIdx, evs, modelos: new Map() });
   }
 }
 /** Contexto de datos de un país de la región (misma forma que CTX_MAIN). */
@@ -670,10 +689,10 @@ function ctxRegion(cod = state.region.cod) {
   if (!d) return null;
   return {
     tipo: 'region', cod, actSel: 'regSel', form: 'resultadoRegion', actBorrar: 'borrarResRegion',
-    sorteos: d.sorteos, resultados: d.resultados, resIdx: d.resIdx, evs: d.evs, ev: d.evs.get(state.jalId) ?? new Map(), selId: state.region.sel[cod],
+    sorteos: d.sorteos, cadena: d.cadena, resultados: d.resultados, resIdx: d.resIdx, evs: d.evs, ev: d.evs.get(state.jalId) ?? new Map(), selId: state.region.sel[cod],
     modelo: (f, id = state.jalId) => {
       const k = `${id}|${f}`;
-      if (!d.modelos.has(k)) d.modelos.set(k, L.entrenarModelo(d.sorteos, d.resultados, d.resIdx, listaPorId(id)?.datos ?? {}, f));
+      if (!d.modelos.has(k)) d.modelos.set(k, L.entrenarModelo(d.cadena, d.resultados, d.resIdx, listaPorId(id)?.datos ?? {}, f));
       return d.modelos.get(k);
     },
   };
@@ -738,9 +757,8 @@ function renderRegionPronostico(ctx) {
       <div class="chain-head"><h3>Cadena de ${esc(L.REGION[ctx.cod].nombre)}</h3>
         <span class="chain-meta">${hechos} de ${delDia.length} registrados</span></div>
       <div class="chain-track" style="--n:${delDia.length}">${delDia.map((s) => renderPill(s, s.id === prox?.id, ctx)).join('')}</div>
-      <p class="chain-nota">${I('info')}<span>El primer sorteo se pronostica con los del día anterior y los demás con los anteriores del mismo día, usando la jaladera que tengas elegida.</span></p>
-      ${ctx.cod === 'PC' && delDia.some((s) => !resDe(state.fecha, s.id, ctx) && L.minutosPara(state.fecha, s.hora) < -20) ? `<p class="chain-nota falta">${I('alert')}<span><b>Falta un resultado.</b> La app lo sigue buscando, pero estas páginas a veces no le responden.
-        Puedes verlo en <a href="https://loteriascostarica.com/" target="_blank" rel="noopener">LoteriasCostaRica</a> o <a href="https://resultadosloterias.net/resultados-loteria-la-papa/" target="_blank" rel="noopener">ResultadosLoterias</a> y registrarlo aquí abajo.</span></p>` : ''}
+      <p class="chain-nota">${I('info')}<span>${ctx.cod === 'PC' ? NOTA_PAPA : 'El primer sorteo se pronostica con los del día anterior y los demás con los anteriores del mismo día, usando la jaladera que tengas elegida.'}</span></p>
+      ${ctx.cod === 'PC' ? avisoPapa() : ''}
     </div></section>
     ${sel ? renderDetalle(sel, ctx) : ''}`;
 }
@@ -925,7 +943,8 @@ function autoSincronizarRegion() {
 }
 
 async function guardarResultadoRegion(form) {
-  const ctx = ctxRegion();
+  const cod = form.dataset.id.slice(0, 2);
+  const ctx = ctxRegion(cod);
   const s = ctx.sorteos.find((x) => x.id === form.dataset.id);
   const numero = L.normNum($('#numInput', form).value);
   if (!numero) { toast('Escribe un número del 00 al 99', 'error'); $('#numInput', form).focus(); return; }
@@ -935,11 +954,12 @@ async function guardarResultadoRegion(form) {
     if (r === CANCEL) { btn.disabled = false; return; }
     state.editando = false;
     await recargar();
-    const c2 = ctxRegion();
+    const c2 = ctxRegion(cod);
     const res = resDe(state.fecha, s.id, c2);
     const ev = res && c2.ev.get(res.id);
     if (ev?.acierto) { celebrar(); toast(`¡Pegó! El ${numero} estaba en la lista${ev.count >= 2 ? ` (en ${ev.count} jaladeras)` : ''}`, 'win'); }
     else toast(`Guardado: ${s.pais} ${L.fmtHora(s.hora)} → ${numero}`, 'ok');
+    if (state.view === 'hoy') { siguienteHoy(s.id); return; }
     const dia = c2.sorteos.filter((x) => L.juegaEn(x, state.fecha));
     const i = dia.findIndex((x) => x.id === s.id);
     if (i >= 0 && i < dia.length - 1) { state.region.sel[c2.cod] = dia[i + 1].id; render(); }
@@ -2108,6 +2128,12 @@ async function celebrar() {
 }
 
 // ================================================================ Acciones
+/** Después de guardar, pasa al siguiente sorteo de la cadena de Hoy. */
+function siguienteHoy(id) {
+  const cad = cadenaHoy();
+  const i = cad.findIndex((x) => x.id === id);
+  if (i >= 0 && i < cad.length - 1) { state.selId = cad[i + 1].id; render(); }
+}
 async function guardarResultado(form) {
   const sorteoId = form.dataset.id;
   const s = sorteoPorId(sorteoId);
@@ -2127,9 +2153,7 @@ async function guardarResultado(form) {
     } else {
       toast(`Guardado: ${s.pais} ${L.fmtHora(s.hora)} → ${numero}`, 'ok');
     }
-    const cad = L.cadenaDe(state.sorteos);
-    const i = cad.findIndex((x) => x.id === s.id);
-    if (i >= 0 && i < cad.length - 1) { state.selId = cad[i + 1].id; render(); }
+    siguienteHoy(s.id);
   } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
 }
 

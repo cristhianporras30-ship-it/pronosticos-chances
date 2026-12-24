@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261223b';
+import { pChi2 } from './gordo.js?v=20261223c';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -95,9 +95,11 @@ export const juegaEn = (s, fecha) => !s.dias || s.dias.includes(parseISO(fecha).
  * Sorteos que alimentan el pronóstico de `s` en `fecha` (cadena con todos los países):
  *  - si no es el primero del día → todos los anteriores del mismo día
  *  - si es el primero → todos los del día anterior
+ * Un sorteo con `soloRecibe` (Papa Caliente) usa las jaladeras de los demás y las suyas,
+ * pero sus resultados no cuentan para los otros sorteos.
  */
 export function fuentesDe(s, fecha, sorteos, resIdx) {
-  const todos = cadenaDe(sorteos);
+  const todos = cadenaDe(sorteos).filter((x) => !x.soloRecibe || x.pais === s.pais);
   const cad = todos.filter((x) => juegaEn(x, fecha));
   const i = cad.findIndex((x) => x.id === s.id);
   if (i < 0) return [];
@@ -312,15 +314,16 @@ export function pronosticoEstadistico(p, modelo, pais, fecha) {
     };
   }).sort((a, b) => b.prob - a.prob || b.count - a.count || a.mejorRel - b.mejorRel || a.mejorPos - b.mejorPos || a.numero.localeCompare(b.numero));
   const probLista = ranking.reduce((a, c) => a + c.prob, 0);
-  return { ranking, top: ranking[0] || null, probLista, azarLista: p.map.size / 100, rc };
+  return { pais, ranking, top: ranking[0] || null, probLista, azarLista: p.map.size / 100, rc };
 }
 
 // ============ Otros sorteos (Papa Caliente de Costa Rica y La Diaria de Honduras y El Salvador) ============
-// Van aparte de la cadena principal: cada uno forma su propia cadena con sus sorteos del día
+// Papa Caliente sale en la cadena de Hoy y recibe las jaladeras de Nicaragua y Costa Rica, sin aportarles (soloRecibe).
+// Los demás van aparte de la cadena principal: cada uno forma su propia cadena con sus sorteos del día
 // y se pronostica con la misma jaladera y el mismo modelo estadístico.
 export const REGION = {
   // La Papa de las 10 PM solo juega viernes (5) y sábado (6)
-  PC: { cod: 'PC', nombre: 'Papa Caliente', color: '#fb923c', horas: ['11:30', '16:00', '22:00'], dias: { '22:00': [5, 6] } },
+  PC: { cod: 'PC', nombre: 'Papa Caliente', color: '#fb923c', horas: ['11:30', '16:00', '22:00'], dias: { '22:00': [5, 6] }, soloRecibe: true },
   HN: { cod: 'HN', nombre: 'Honduras', color: '#2dd4bf', horas: ['11:00', '15:00', '21:00'] },
   SV: { cod: 'SV', nombre: 'El Salvador', color: '#818cf8', horas: ['11:00', '21:00'] },
 };
@@ -328,7 +331,7 @@ export const REGION = {
 /** Sorteos de un país de la región con la misma forma que los de la tabla `sorteos`. */
 export function sorteosRegion(cod) {
   const r = REGION[cod];
-  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true, dias: r.dias?.[hora] }));
+  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true, dias: r.dias?.[hora], soloRecibe: !!r.soloRecibe }));
 }
 /** Filas de `region_resultados` de un país → resultados con `sorteo_id` como los principales. */
 export function resultadosRegion(filas, cod) {

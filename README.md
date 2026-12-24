@@ -72,7 +72,7 @@ Pestaña **Gordo**: predicción estadística del premio mayor del Gordo Navideñ
 
 ## 🌎 Honduras y El Salvador
 
-Pestaña **Región**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El Salvador** (11 AM y 9 PM). Va aparte de la cadena principal (CR/Nica): cada país forma su propia cadena.
+Pestaña **Otros**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El Salvador** (11 AM y 9 PM). Va aparte de la cadena principal (CR/Nica): cada país forma su propia cadena.
 
 - **Pronóstico:** igual que en Hoy, con la misma jaladera y el mismo modelo estadístico, entrenado solo con los resultados de ese país. El primer sorteo del día usa los del día anterior; los demás, los anteriores del mismo día.
 - **Estadísticas:** los que más salen (con la línea del azar), mapa 00–99, calientes y fríos (sorteos sin salir), los más repetidos por horario, terminaciones y decenas con prueba chi-cuadrado, y la tabla del modelo. Periodo de 30 días, 90 días o todo.
@@ -83,8 +83,9 @@ Pestaña **Región**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El
 
 ## 🥔 Papa Caliente (Costa Rica)
 
-Está en la pestaña **Otros**, junto a Honduras y El Salvador, con su propia cadena, estadísticas y resultados. **No es un juego de la JPS.**
+Sale en la cadena de **Hoy**; sus estadísticas y resultados están en la pestaña **Otros**. **No es un juego de la JPS.**
 
+- **Solo recibe (`soloRecibe`):** se pronostica con las jaladeras de los sorteos anteriores del día (Nicaragua, Costa Rica y la misma Papa), pero sus resultados **no cuentan** para los pronósticos, aciertos ni estadísticas de los demás.
 - **Horarios:** 11:30 AM y 4 PM todos los días; 10 PM solo viernes y sábado (`REGION.PC` en `js/logic.js`).
 - **Fuentes:** loteriascostarica.com y resultadosloterias.net (no hay página oficial). El de las 10 PM solo lo publica la segunda.
 - **Historial 2026:** 807 resultados comparados entre las dos páginas (688 iguales). Donde no coinciden (13 ene, 21 y 22 abr, 7 ago y 23 dic) se dejó en blanco.
