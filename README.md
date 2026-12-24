@@ -81,6 +81,15 @@ Pestaña **Región**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El
 - **Carga automática:** Edge Function `supabase/functions/sync-region` cada 10 min (job `sync-region` de pg_cron). Fuentes que responden desde Supabase: El Salvador → API oficial + magayo; Honduras → DataLoto + Bolita Sabia + magayo (loto.hn y otras bloquean a los servidores). Misma regla: 2 fuentes que coinciden se guardan al momento, con una sola se espera 20 min, y nunca reemplaza un resultado guardado.
 - **Tablas:** `region_resultados` (país `HN`/`SV`, hora, fecha, número) y `region_sync_log`. Escritura manual con las funciones `guardar_resultado_region` y `borrar_resultado_region` (piden el PIN).
 
+## 🥔 Papa Caliente (Costa Rica)
+
+Está en la pestaña **Otros**, junto a Honduras y El Salvador, con su propia cadena, estadísticas y resultados. **No es un juego de la JPS.**
+
+- **Horarios:** 11:30 AM y 4 PM todos los días; 10 PM solo viernes y sábado (`REGION.PC` en `js/logic.js`).
+- **Fuentes:** loteriascostarica.com y resultadosloterias.net (no hay página oficial). El de las 10 PM solo lo publica la segunda.
+- **Historial 2026:** 807 resultados comparados entre las dos páginas (688 iguales). Donde no coinciden (13 ene, 21 y 22 abr, 7 ago y 23 dic) se dejó en blanco.
+- **Carga automática:** `sync-region`, código `PC`. Las dos páginas a veces rechazan al servidor (HTTP 403, igual que DataLoto); si falta un resultado, la app muestra los enlaces para registrarlo a mano.
+
 ## 🎟️ Lotto (Costa Rica)
 
 Pestaña **Lotto**: el Lotto de la JPS (5 números del 00 al 40, con Revancha), que se juega lunes, miércoles y sábado a las 7:30 p. m.

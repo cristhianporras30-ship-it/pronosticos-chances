@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261223a';
+import { pChi2 } from './gordo.js?v=20261223b';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -88,19 +88,23 @@ export function paisesActivos(sorteos) {
   return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1])).map(([p]) => p);
 }
 
+/** ¿El sorteo se juega ese día? (`dias` = días de la semana, 0 domingo … 6 sábado; sin `dias` juega siempre) */
+export const juegaEn = (s, fecha) => !s.dias || s.dias.includes(parseISO(fecha).getDay());
+
 /**
  * Sorteos que alimentan el pronóstico de `s` en `fecha` (cadena con todos los países):
  *  - si no es el primero del día → todos los anteriores del mismo día
  *  - si es el primero → todos los del día anterior
  */
 export function fuentesDe(s, fecha, sorteos, resIdx) {
-  const cad = cadenaDe(sorteos);
+  const todos = cadenaDe(sorteos);
+  const cad = todos.filter((x) => juegaEn(x, fecha));
   const i = cad.findIndex((x) => x.id === s.id);
   if (i < 0) return [];
   const item = (f) => (x) => ({ sorteo: x, fecha: f, res: resIdx.get(claveRes(f, x.id)) || null });
   if (i > 0) return [{ fecha, rel: 'mismo', items: cad.slice(0, i).map(item(fecha)) }];
   const f = addDias(fecha, -1);
-  return [{ fecha: f, rel: 'anterior', items: cad.map(item(f)) }];
+  return [{ fecha: f, rel: 'anterior', items: todos.filter((x) => juegaEn(x, f)).map(item(f)) }];
 }
 
 /**
@@ -311,10 +315,12 @@ export function pronosticoEstadistico(p, modelo, pais, fecha) {
   return { ranking, top: ranking[0] || null, probLista, azarLista: p.map.size / 100, rc };
 }
 
-// ============ Loterías de la región (La Diaria de Honduras y El Salvador) ============
-// Van aparte de la cadena principal: cada país forma su propia cadena con sus sorteos del día
+// ============ Otros sorteos (Papa Caliente de Costa Rica y La Diaria de Honduras y El Salvador) ============
+// Van aparte de la cadena principal: cada uno forma su propia cadena con sus sorteos del día
 // y se pronostica con la misma jaladera y el mismo modelo estadístico.
 export const REGION = {
+  // La Papa de las 10 PM solo juega viernes (5) y sábado (6)
+  PC: { cod: 'PC', nombre: 'Papa Caliente', color: '#fb923c', horas: ['11:30', '16:00', '22:00'], dias: { '22:00': [5, 6] } },
   HN: { cod: 'HN', nombre: 'Honduras', color: '#2dd4bf', horas: ['11:00', '15:00', '21:00'] },
   SV: { cod: 'SV', nombre: 'El Salvador', color: '#818cf8', horas: ['11:00', '21:00'] },
 };
@@ -322,7 +328,7 @@ export const REGION = {
 /** Sorteos de un país de la región con la misma forma que los de la tabla `sorteos`. */
 export function sorteosRegion(cod) {
   const r = REGION[cod];
-  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true }));
+  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true, dias: r.dias?.[hora] }));
 }
 /** Filas de `region_resultados` de un país → resultados con `sorteo_id` como los principales. */
 export function resultadosRegion(filas, cod) {

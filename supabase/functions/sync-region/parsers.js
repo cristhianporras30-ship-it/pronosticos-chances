@@ -1,4 +1,4 @@
-// Lectores de resultados de La Diaria (Honduras y El Salvador).
+// Lectores de resultados de La Diaria (Honduras y El Salvador) y de Papa Caliente (Costa Rica).
 // Todos devuelven [{ fecha: 'YYYY-MM-DD', hora: 'HH:MM', numero: 'NN' }].
 // Solo se usan páginas que responden desde los servidores de Supabase (otras bloquean con 403).
 
@@ -77,6 +77,37 @@ export function parseMagayo(html, hora) {
     if (fecha) out.push({ fecha, hora, numero: m[2] });
   }
   return out;
+}
+
+/** Junta los números de cada sorteo y descarta los que la página publicó con dos números distintos. */
+function sinDudas(fecha, votos) {
+  return [...votos].filter(([, v]) => v.size === 1).map(([hora, v]) => ({ fecha, hora, numero: [...v][0] }));
+}
+
+/** loteriascostarica.com: una tarjeta por sorteo ("PAPA CALIENTE 11:30", "PAPA CALIENTE 4 PM") con su fecha. */
+export function parsePapaLCR(html, fecha) {
+  const votos = new Map();
+  for (const c of html.split('class="card result-card').slice(1)) {
+    const nombre = (c.match(/mb-0">([^<]*)</)?.[1] || '').trim().toUpperCase();
+    if (!nombre.startsWith('PAPA CALIENTE') || c.match(/\d{4}-\d{2}-\d{2}/)?.[0] !== fecha) continue;
+    const hora = /11/.test(nombre) ? '11:30' : /\b4\b/.test(nombre) ? '16:00' : /\b10\b|NOCHE/.test(nombre) ? '22:00' : null;
+    const nums = [...c.matchAll(/btn-circle[^>]*>\s*(\w+)/g)].map((x) => num(x[1]));
+    if (!hora || !nums.length) continue;
+    if (!votos.has(hora)) votos.set(hora, new Set());
+    for (const n of nums) votos.get(hora).add(n);
+  }
+  return sinDudas(fecha, votos).filter((r) => r.numero);
+}
+
+/** resultadosloterias.net/resultados-loteria-la-papa: tabla Día | Tarde | Noche de la fecha consultada. */
+export function parsePapaRLN(html, fecha) {
+  if (html.match(/Fecha:\s*<strong>\s*(\d{4}-\d{2}-\d{2})/)?.[1] !== fecha) return [];
+  const i = html.indexOf('Resultados La Papa Caliente');
+  const j = html.indexOf('</table>', i);
+  if (i < 0 || j < 0) return [];
+  const celdas = [...html.slice(i, j).matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => c[1].replace(/<[^>]+>|\s/g, ''));
+  if (celdas.slice(0, 3).join() !== 'Día,Tarde,Noche') return [];
+  return ['11:30', '16:00', '22:00'].map((hora, k) => ({ fecha, hora, numero: num(celdas[k + 3]) })).filter((r) => r.numero);
 }
 
 export function indexar(lista) {

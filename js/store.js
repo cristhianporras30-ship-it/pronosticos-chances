@@ -1,6 +1,6 @@
 // Capa de datos: Supabase (compartido) o localStorage (modo local / demo).
-import { CONFIG } from './config.js?v=20261223a';
-import { normHora } from './logic.js?v=20261223a';
+import { CONFIG } from './config.js?v=20261223b';
+import { normHora } from './logic.js?v=20261223b';
 
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
 
@@ -135,7 +135,7 @@ class SupaStore {
     return j;
   }
 
-  /** Resultados de La Diaria de Honduras y El Salvador, y la última revisión automática. */
+  /** Resultados de Papa Caliente, Honduras y El Salvador, y la última revisión automática. */
   async cargarRegion() {
     const filas = [];
     const paso = 1000;
@@ -281,8 +281,8 @@ class LocalStore {
   async opinionIA() { throw new Error('La IA solo está disponible en modo nube'); }
   async cargarRegion() { return { filas: [], sync: null, soloNube: true }; }
   async sincronizarRegion() { throw new Error('La carga automática solo funciona en modo nube'); }
-  async guardarResultadoRegion() { throw new Error('Honduras y El Salvador solo están disponibles en modo nube'); }
-  async borrarResultadoRegion() { throw new Error('Honduras y El Salvador solo están disponibles en modo nube'); }
+  async guardarResultadoRegion() { throw new Error('Estos sorteos solo están disponibles en modo nube'); }
+  async borrarResultadoRegion() { throw new Error('Estos sorteos solo están disponibles en modo nube'); }
   async cargarLotto() { return { sorteos: [], sugerencias: [], sync: null, soloNube: true }; }
   async sincronizarLotto() { throw new Error('La carga automática solo funciona en modo nube'); }
   async guardarResultadoLotto() { throw new Error('El Lotto solo está disponible en modo nube'); }

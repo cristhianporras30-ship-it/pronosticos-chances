@@ -385,14 +385,15 @@ on conflict (numero) do nothing;
 -- =====================================================================
 create table if not exists public.region_resultados (
   id         uuid primary key default gen_random_uuid(),
-  pais       text not null check (pais in ('HN', 'SV')),
+  pais       text not null check (pais in ('HN', 'SV', 'PC')), -- PC = Papa Caliente (Costa Rica)
   hora       text not null check (hora ~ '^[0-9]{2}:[0-9]{2}$'),
   fecha      date not null,
   numero     text not null check (numero ~ '^[0-9]{2}$'),
   autor      text check (autor is null or length(autor) <= 60),
   created_at timestamptz not null default now(),
   unique (pais, hora, fecha),
-  check ((pais = 'HN' and hora in ('11:00', '15:00', '21:00')) or (pais = 'SV' and hora in ('11:00', '21:00')))
+  check ((pais = 'HN' and hora in ('11:00', '15:00', '21:00')) or (pais = 'SV' and hora in ('11:00', '21:00'))
+    or (pais = 'PC' and (hora in ('11:30', '16:00') or (hora = '22:00' and extract(dow from fecha) in (5, 6)))))
 );
 create index if not exists region_resultados_fecha_idx on public.region_resultados (fecha);
 alter table public.region_resultados enable row level security;

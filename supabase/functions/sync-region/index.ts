@@ -1,19 +1,23 @@
 // Sincroniza La Diaria de Honduras (11 AM, 3 PM, 9 PM) y El Salvador (11 AM, 9 PM).
 //  · El Salvador: API oficial de Loto (loto.sv) + magayo.
 //  · Honduras:    DataLoto (datalotohn.com) + Bolita Sabia + magayo (loto.hn bloquea a los servidores).
+//  · Papa Caliente (Costa Rica, 11:30 AM, 4 PM y viernes/sábado 10 PM): loteriascostarica.com + resultadosloterias.net.
 // Regla: si 2 fuentes coinciden se guarda al momento; con una sola fuente se espera
 // ESPERA_FUENTE_UNICA_MIN minutos; si no coinciden, no se guarda y se anota el conflicto.
 // Nunca sobrescribe un resultado ya registrado.
 // Se llama desde pg_cron cada 10 min y desde la app (máximo una revisión real por minuto).
 import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
-import { CAMPOS_HN, indexar, parseBolita, parseDataLoto, parseLotoSV, parseMagayo } from './parsers.js';
+import { CAMPOS_HN, indexar, parseBolita, parseDataLoto, parseLotoSV, parseMagayo, parsePapaLCR, parsePapaRLN } from './parsers.js';
 
-type Pais = 'HN' | 'SV';
+type Pais = 'HN' | 'SV' | 'PC';
 type Fila = { fecha: string; hora: string; numero: string };
-const HORAS: Record<Pais, string[]> = { HN: ['11:00', '15:00', '21:00'], SV: ['11:00', '21:00'] };
-const NOMBRE: Record<Pais, string> = { HN: 'Honduras', SV: 'El Salvador' };
+const HORAS: Record<Pais, string[]> = { HN: ['11:00', '15:00', '21:00'], SV: ['11:00', '21:00'], PC: ['11:30', '16:00', '22:00'] };
+const NOMBRE: Record<Pais, string> = { HN: 'Honduras', SV: 'El Salvador', PC: 'Papa Caliente' };
+/** La Papa de las 10 PM solo juega viernes y sábado. */
+const juega = (pais: Pais, hora: string, fecha: string) =>
+  pais !== 'PC' || hora !== '22:00' || [5, 6].includes(new Date(`${fecha}T12:00:00Z`).getUTCDay());
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
-const OFFSET_MIN = -6 * 60; // Honduras y El Salvador: UTC-6 todo el año
+const OFFSET_MIN = -6 * 60; // Honduras, El Salvador y Costa Rica: UTC-6 todo el año
 const ESPERA_FUENTE_UNICA_MIN = 20;
 const MARGEN_MIN = 3;
 
@@ -28,13 +32,37 @@ const isoDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const minutosDesde = (fecha: string, hora: string) =>
   Math.floor((Date.now() - (Date.parse(`${fecha}T${hora}:00Z`) - OFFSET_MIN * 60000)) / 60000);
 
-async function bajar(url: string) {
+const hoyCR = () => isoDia(Date.now() + OFFSET_MIN * 60000);
+
+async function pedir(url: string, form?: Record<string, string>, cookie = '') {
   const r = await fetch(url, {
-    headers: { 'User-Agent': UA, 'Accept-Language': 'es' },
+    method: form ? 'POST' : 'GET',
+    headers: { 'User-Agent': UA, 'Accept-Language': 'es', ...(cookie ? { Cookie: cookie } : {}) },
+    body: form && new URLSearchParams(form),
     signal: AbortSignal.timeout(20000),
   });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return await r.text();
+  if (!r.ok) throw new Error(`HTTP ${r.status} ${form ? 'POST' : 'GET'}${r.headers.get('cf-mitigated') ? ' (protección anti-robots)' : ''} · ${r.headers.get('server') ?? ''}`);
+  return r;
+}
+const bajar = async (url: string, form?: Record<string, string>) => await (await pedir(url, form)).text();
+
+/** loteriascostarica.com: abre con los resultados de hoy; para otro día usa un formulario con token de sesión. */
+async function leerPapaLCR(pedidas: string[]): Promise<Fila[]> {
+  const fechas = [...pedidas].sort().reverse(); // primero hoy, que ya viene en la página inicial
+  const url = 'https://loteriascostarica.com/';
+  const out: Fila[] = [];
+  let r = await pedir(url), html = await r.text(), cookie = '';
+  for (const f of fechas) {
+    if (f === hoyCR()) { out.push(...parsePapaLCR(html, f)); continue; }
+    const set = r.headers.getSetCookie().map((c) => c.split(';')[0]);
+    if (set.length) cookie = set.join('; ');
+    const token = html.match(/name="_token" value="([^"]+)"/)?.[1];
+    if (!token) throw new Error('sin formulario de fecha');
+    r = await pedir(url, { _token: token, date: f }, cookie);
+    html = await r.text();
+    out.push(...parsePapaLCR(html, f));
+  }
+  return out;
 }
 
 type Fuente = { nombre: string; leer: (fechas: string[]) => Promise<Fila[]> };
@@ -59,6 +87,14 @@ const FUENTES: Record<Pais, Fuente[]> = {
     porFecha('Oficial', (f) => `https://loto.sv/api/resultados_diaria_sv.php?fecha=${f}`, (t, f) => parseLotoSV(t, f, HORAS.SV)),
     magayo('el-salvador', HORAS.SV),
   ],
+  PC: [
+    { nombre: 'LoteriasCR', leer: leerPapaLCR },
+    {
+      nombre: 'ResultadosLoterias',
+      leer: async (fechas) => (await Promise.all(fechas.map(async (f) =>
+        parsePapaRLN(await bajar('https://resultadosloterias.net/resultados-loteria-la-papa/', f === hoyCR() ? undefined : { lpapa_fecha: f }), f)))).flat(),
+    },
+  ],
 };
 
 Deno.serve(async (req) => {
@@ -75,7 +111,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, reciente: true, ultima: ult[0] });
     }
 
-    const hoy = isoDia(Date.now() + OFFSET_MIN * 60000);
+    const hoy = hoyCR();
     const fechas = Array.from({ length: dias }, (_, i) => isoDia(Date.parse(hoy + 'T00:00:00Z') - i * 86400000));
     const { data: existentes, error } = await sb.from('region_resultados')
       .select('id,pais,hora,fecha,numero').gte('fecha', fechas[fechas.length - 1]);
@@ -84,9 +120,9 @@ Deno.serve(async (req) => {
 
     type Cand = { pais: Pais; fecha: string; hora: string };
     const candidatos: Cand[] = [];
-    for (const pais of ['HN', 'SV'] as Pais[]) {
+    for (const pais of ['HN', 'SV', 'PC'] as Pais[]) {
       for (const hora of HORAS[pais]) {
-        for (const fecha of fechas) if (minutosDesde(fecha, hora) >= MARGEN_MIN) candidatos.push({ pais, fecha, hora });
+        for (const fecha of fechas) if (juega(pais, hora, fecha) && minutosDesde(fecha, hora) >= MARGEN_MIN) candidatos.push({ pais, fecha, hora });
       }
     }
     const pendientes = candidatos.filter((c) => !yaHay.has(`${c.pais}|${c.fecha}|${c.hora}`));
@@ -101,7 +137,7 @@ Deno.serve(async (req) => {
     const lista = verificar ? candidatos : pendientes;
     const paises = [...new Set(lista.map((c) => c.pais))];
     const estadoFuentes: Record<string, string> = {};
-    const datos: Record<Pais, { nombre: string; mapa: Map<string, string> }[]> = { HN: [], SV: [] };
+    const datos: Record<Pais, { nombre: string; mapa: Map<string, string> }[]> = { HN: [], SV: [], PC: [] };
     await Promise.all(paises.flatMap((p) => FUENTES[p].map(async (f) => {
       const id = `${p}·${f.nombre}`;
       const fs = [...new Set(lista.filter((c) => c.pais === p).map((c) => c.fecha))];
