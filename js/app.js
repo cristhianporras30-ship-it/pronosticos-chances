@@ -1,9 +1,9 @@
-import { crearStore, PinError } from './store.js?v=20261223g';
-import * as L from './logic.js?v=20261223g';
-import { leerArchivoJaladeras } from './excel.js?v=20261223g';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223g';
-import * as Lt from './lotto.js?v=20261223g';
-import * as W from './compartir.js?v=20261223g';
+import { crearStore, PinError } from './store.js?v=20261223h';
+import * as L from './logic.js?v=20261223h';
+import { leerArchivoJaladeras } from './excel.js?v=20261223h';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223h';
+import * as Lt from './lotto.js?v=20261223h';
+import * as W from './compartir.js?v=20261223h';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -297,6 +297,7 @@ function renderHoy() {
 
   return `
     ${renderDayBar()}
+    ${renderPendientes()}
     ${renderInterruptor()}
     ${!hayJaladeras() ? `<div class="alert">${I('upload')}<div class="alert-text"><strong>Falta cargar la lista de jaladeras</strong>
       <span class="muted">Importa tu Excel para ver los números probables.</span></div>
@@ -323,13 +324,150 @@ function renderDayBar() {
 const CORTOS = { 'Costa Rica': 'CR', Nicaragua: 'Nica', Honduras: 'HN', 'El Salvador': 'SV', 'Papa Caliente': 'Papa' };
 const corto = (pais) => CORTOS[pais] || pais;
 
+/** Páginas donde se puede ver cada resultado cuando la carga automática no lo trae. */
+const PAGINAS = {
+  'Papa Caliente': [['LoteriasCostaRica', 'https://loteriascostarica.com/'], ['ResultadosLoterias', 'https://resultadosloterias.net/resultados-loteria-la-papa/']],
+  'Costa Rica': [['JPS', 'https://www.jps.go.cr/resultados/nuevos-tiempos-reventados']],
+  Nicaragua: [['Lotería y Pirámides', 'https://loteriaypiramides.com/nicaragua/loto-diaria']],
+  Honduras: [['Bolita Sabia', 'https://bolitasabia.com/']],
+  'El Salvador': [['Loto El Salvador', 'https://loto.sv/']],
+};
+const enlacesDe = (pais) => (PAGINAS[pais] || []).map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(t)}</a>`).join(' o ');
+
+// ---------------------------------------------------------------- Resultados pendientes
+const DIAS_PENDIENTES = 7;
+const ctxDeSorteo = (s) => { const cod = Object.keys(L.REGION).find((c) => L.REGION[c].nombre === s.pais && s.id.startsWith(`${c}-`)); return cod ? ctxRegion(cod) : CTX_MAIN; };
+const clavePend = (p) => `${p.fecha}|${p.sorteo.id}`;
+/** Los que se marcaron como "no se jugó" en este equipo. */
+const pendOcultos = () => { try { const a = JSON.parse(pref.get('pendOcultos') || '[]'); return new Set(Array.isArray(a) ? a : []); } catch { return new Set(); } };
+/** Sorteos sin resultado de todos los países. `todos`: también los de hace más de una semana y los ocultos. */
+function pendientes(todos = false) {
+  const hoy = L.hoyISO(), semana = L.addDias(hoy, 1 - DIAS_PENDIENTES), ocultos = pendOcultos();
+  const de = (ctx, sorteos) => {
+    const ini = new Map();
+    for (const r of ctx.resultados) if (!ini.has(r.sorteo_id) || r.fecha < ini.get(r.sorteo_id)) ini.set(r.sorteo_id, r.fecha);
+    const primera = [...ini.values()].sort()[0];
+    if (!primera) return [];
+    return L.sorteosPendientes(sorteos, ctx.resIdx, { desde: todos ? primera : semana, hasta: hoy, inicio: (s) => ini.get(s.id) });
+  };
+  return [CTX_MAIN, ...Object.keys(L.REGION).map((c) => ctxRegion(c)).filter(Boolean)].flatMap((ctx) => de(ctx, ctx.sorteos))
+    .filter((p) => todos || !ocultos.has(clavePend(p)))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || a.sorteo.hora.localeCompare(b.sorteo.hora) || a.sorteo.pais.localeCompare(b.sorteo.pais));
+}
+/** Aviso con los sorteos de la última semana que no tienen resultado (en Hoy y en Otros). */
+function renderPendientes() {
+  const lista = pendientes();
+  if (!lista.length) return '';
+  const txt = lista.slice(0, 3).map((p) => `${esc(corto(p.sorteo.pais))} ${L.fmtHora(p.sorteo.hora)} (${(L.relDia(p.fecha) || L.fmtFecha(p.fecha)).toLowerCase()})`).join(', ');
+  return `<div class="alert pend">${I('clock')}<div class="alert-text"><strong>${lista.length === 1 ? 'Falta 1 resultado' : `Faltan ${lista.length} resultados`}</strong>
+    <span class="muted">${txt}${lista.length > 3 ? ` y ${lista.length - 3} más` : ''}</span></div>
+    <button class="btn btn-primary" data-act="pendientes">${I('edit')} Registrar</button></div>`;
+}
+/** Ventana para registrar varios resultados de una vez. */
+function modalPendientes() {
+  let todos = false;
+  const escrito = new Map(); // lo que se va escribiendo, para no perderlo al redibujar
+  const m = modal('<form class="modal-form pend-form"></form>', { wide: true });
+  const form = $('.pend-form', m.el);
+  const pintar = () => {
+    const lista = pendientes(todos), ocultos = pendOcultos(), otros = pendientes(true).length - pendientes().length;
+    if (!lista.length && !otros) { m.cerrar(); return; }
+    const paises = [...new Set(lista.map((p) => p.sorteo.pais))];
+    const dias = [...new Set(lista.map((p) => p.fecha))];
+    form.innerHTML = `<div><h3>Resultados pendientes</h3><p class="muted">Escribe los que sepas y deja vacíos los demás. La app los sigue buscando sola.</p></div>
+      ${lista.length ? `<ul class="pend-links">${paises.map((p) => `<li><b>${esc(corto(p))}:</b> ${enlacesDe(p) || 'sin página conocida'}</li>`).join('')}</ul>
+      <div class="pend-lista">${dias.map((f) => `<fieldset><legend>${L.relDia(f) ? `${L.relDia(f)} · ` : ''}${L.fmtFecha(f, true)}</legend>
+        ${lista.filter((p) => p.fecha === f).map((p) => {
+          const k = clavePend(p), nom = `${p.sorteo.pais} ${L.fmtHora(p.sorteo.hora)}`, oc = ocultos.has(k);
+          return `<div class="pend-fila" style="--c:${p.sorteo.color}"><i></i><label for="p-${esc(k)}"><b>${esc(p.sorteo.pais)}</b> ${L.fmtHora(p.sorteo.hora)}</label>
+            <button type="button" class="btn btn-ghost btn-sm" data-ocultar="${esc(k)}" aria-label="${oc ? 'Volver a avisar de' : 'No se jugó'} ${esc(nom)}">${oc ? 'Volver a avisar' : 'No se jugó'}</button>
+            <input id="p-${esc(k)}" data-k="${esc(k)}" class="num-input" inputmode="numeric" maxlength="2" placeholder="00" autocomplete="off" value="${esc(escrito.get(k) || '')}"></div>`;
+        }).join('')}</fieldset>`).join('')}</div>` : '<p class="muted">No falta ninguno de esta semana.</p>'}
+      ${otros ? `<label class="check"><input type="checkbox" id="pendTodos" ${todos ? 'checked' : ''}> Ver también los más viejos y los marcados "No se jugó" (${otros})</label>` : ''}
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cerrar</button>
+        <button class="btn btn-primary" type="submit">${I('check')} <span></span></button></div>`;
+    $('[data-close]', form).addEventListener('click', m.cerrar);
+    contar();
+  };
+  const contar = () => {
+    const n = [...escrito.values()].filter(Boolean).length, b = $('[type=submit]', form);
+    b.disabled = !n; $('span', b).textContent = n > 1 ? `Guardar ${n}` : 'Guardar';
+  };
+  form.addEventListener('input', (e) => {
+    const i = e.target;
+    if (i.id === 'pendTodos') { todos = i.checked; pintar(); return; }
+    i.value = i.value.replace(/\D/g, '').slice(0, 2);
+    escrito.set(i.dataset.k, i.value); contar();
+    if (i.value.length === 2) { const c = $$('.num-input', form); c.slice(c.indexOf(i) + 1).find((x) => !x.value)?.focus(); }
+  });
+  form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ocultar]');
+    if (!b) return;
+    const s = pendOcultos(), k = b.dataset.ocultar;
+    if (!s.delete(k)) { s.add(k); escrito.delete(k); }
+    pref.set('pendOcultos', JSON.stringify([...s])); pintar(); render();
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const lote = pendientes(true).filter((p) => escrito.get(clavePend(p))).map((p) => ({ ...p, numero: L.normNum(escrito.get(clavePend(p))) })).reverse();
+    const btn = $('[type=submit]', form);
+    if (!lote.length || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const r = await guardarLote(lote);
+      for (const x of lote) if (x.listo) escrito.delete(clavePend(x));
+      if (r !== CANCEL && !r.error) { m.cerrar(); return; }
+      if (r.error) toast(r.error, 'error');
+      pintar();
+    } catch (er) { toast(er.message, 'error'); contar(); }
+  });
+  pintar();
+}
+/**
+ * Guarda varios resultados con un solo PIN. Antes vuelve a leer los datos: lo que ya se registró mientras tanto no se cambia.
+ * Marca `listo` en cada uno que quedó resuelto; devuelve CANCEL, o { error } si algo quedó sin guardar.
+ */
+async function guardarLote(lote) {
+  await recargar();
+  if (state.error) return { error: `No se guardó nada: ${state.error}` };
+  const distintos = [];
+  for (const x of lote) {
+    const ya = resDe(x.fecha, x.sorteo.id, ctxDeSorteo(x.sorteo));
+    if (!ya) continue;
+    x.listo = true;
+    if (ya.numero !== x.numero) distintos.push(`${corto(x.sorteo.pais)} ${L.fmtHora(x.sorteo.hora)}: ya tenía el ${ya.numero}`);
+  }
+  if (distintos.length) toast(`No se cambió ${distintos.join(', ')}. Si está mal, corrígelo en su sorteo.`, 'error');
+  const nuevos = lote.filter((x) => !x.listo);
+  if (!nuevos.length) { if (!distintos.length) toast('Ya estaban registrados', 'ok'); return {}; }
+  let error = null;
+  const r = await conPin(async (pin) => {
+    for (const x of nuevos) {
+      if (x.listo) continue;
+      const ctx = ctxDeSorteo(x.sorteo);
+      if (ctx.tipo === 'region') await store.guardarResultadoRegion(pin, { pais: ctx.cod, hora: x.sorteo.hora, fecha: x.fecha, numero: x.numero });
+      else await store.guardarResultado(pin, { sorteo_id: x.sorteo.id, fecha: x.fecha, numero: x.numero, autor: null });
+      x.listo = true;
+    }
+  }).catch((e) => { error = e.message; });
+  const hechos = nuevos.filter((x) => x.listo);
+  if (hechos.length) {
+    await recargar();
+    const pegados = hechos.filter((x) => { const c = ctxDeSorteo(x.sorteo), re = resDe(x.fecha, x.sorteo.id, c); return re && c.ev.get(re.id)?.acierto; });
+    const base = hechos.length === 1 ? 'Guardado 1 resultado' : `Guardados ${hechos.length} resultados`;
+    if (pegados.length) { celebrar(); toast(`${base}. ¡${pegados.length === 1 ? 'Pegó' : 'Pegaron'} ${pegados.map((x) => x.numero).join(', ')}!`, 'win'); } else toast(base, 'ok');
+  }
+  if (error) return { error: `Faltó guardar ${nuevos.length - hechos.length}: ${error}` };
+  return r === CANCEL ? CANCEL : {};
+}
+
 const NOTA_PAPA = 'Papa Caliente usa las jaladeras de los sorteos anteriores del día (Nicaragua, Costa Rica y la misma Papa). Sus resultados <b>no cuentan</b> para los demás sorteos.';
 /** Aviso con enlaces cuando falta un resultado de Papa Caliente en la fecha elegida. */
 function avisoPapa() {
   const ctx = ctxRegion('PC'), f = state.fecha;
   if (!ctx?.sorteos.some((s) => L.juegaEn(s, f) && !resDe(f, s.id, ctx) && L.minutosPara(f, s.hora) < -20)) return '';
   return `<p class="chain-nota falta">${I('alert')}<span><b>Falta un resultado de Papa Caliente.</b> La app lo sigue buscando, pero estas páginas a veces no le responden.
-    Puedes verlo en <a href="https://loteriascostarica.com/" target="_blank" rel="noopener">LoteriasCostaRica</a> o <a href="https://resultadosloterias.net/resultados-loteria-la-papa/" target="_blank" rel="noopener">ResultadosLoterias</a> y registrarlo aquí abajo.</span></p>`;
+    Puedes verlo en ${enlacesDe('Papa Caliente')} y registrarlo aquí abajo.</span></p>`;
 }
 
 /** Una sola cadena con todos los sorteos del día en orden de hora. */
@@ -849,6 +987,7 @@ function renderRegionPronostico(ctx) {
   const prox = state.fecha === hoy ? delDia.find((s) => !resDe(hoy, s.id, ctx) && L.minutosPara(hoy, s.hora) > 0) : null;
   const hechos = delDia.filter((s) => resDe(state.fecha, s.id, ctx)).length;
   return `${renderDayBar()}
+    ${renderPendientes()}
     ${renderInterruptor(ctx, undefined, `en ${esc(L.REGION[ctx.cod].nombre)}`)}
     ${!hayJaladeras() ? `<div class="alert">${I('upload')}<div class="alert-text"><strong>Falta cargar la lista de jaladeras</strong>
       <span class="muted">Importa tu Excel para ver los números probables.</span></div>
@@ -2400,6 +2539,7 @@ const ACCIONES = {
   },
   lottoLimpiar: () => { guardarJugada([]); render(); },
   compartir: (b) => modalCompartir(b.dataset.v),
+  pendientes: () => modalPendientes(),
   lottoCopiar: async (b) => {
     try { await navigator.clipboard.writeText(b.dataset.texto); toast('Copiadas: pégalas en el chat del grupo', 'ok'); }
     catch { toast('No se pudo copiar', 'error'); }

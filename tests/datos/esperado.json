@@ -1,0 +1,80 @@
+{
+ "aciertos": {
+  "Quirós · principal": {
+   "aciertos": 94,
+   "sorteos": 683,
+   "huella": "330f8e908d5b448e"
+  },
+  "Quirós · PC": {
+   "aciertos": 39,
+   "sorteos": 566,
+   "huella": "1ab503de2b70f70e"
+  },
+  "Quirós · HN": {
+   "aciertos": 84,
+   "sorteos": 1070,
+   "huella": "28d66b91c8ea9763"
+  },
+  "Quirós · SV": {
+   "aciertos": 47,
+   "sorteos": 832,
+   "huella": "2c18c9c0d478d09b"
+  },
+  "Viejito · principal": {
+   "aciertos": 70,
+   "sorteos": 683,
+   "huella": "3dad666d8c808edd"
+  },
+  "Viejito · PC": {
+   "aciertos": 29,
+   "sorteos": 566,
+   "huella": "9895b85ad465717e"
+  },
+  "Viejito · HN": {
+   "aciertos": 60,
+   "sorteos": 1070,
+   "huella": "9e3e1d313245aa1b"
+  },
+  "Viejito · SV": {
+   "aciertos": 38,
+   "sorteos": 832,
+   "huella": "5b12273a3d11337e"
+  }
+ },
+ "pronosticos": {
+  "Quirós · Nicaragua 11:00 · 2026-12-23": "22 28 34 45 76 94",
+  "Quirós · Costa Rica 12:55 · 2026-12-23": "54 59 26 76",
+  "Quirós · Nicaragua 15:00 · 2026-12-23": "05 54 12 59 26 51",
+  "Quirós · Costa Rica 16:30 · 2026-12-23": "05 54 62 12 59 67",
+  "Quirós · Costa Rica 19:30 · 2026-12-23": "05 54 62 71 12 50",
+  "Quirós · Nicaragua 21:00 · 2026-12-23": "05 54 62 71 84 12",
+  "Quirós · Nicaragua 11:00 · 2026-12-24": "59 05 54 56 62 71",
+  "Quirós · Papa Caliente 11:30 · 2026-12-23": "54 59 26 76",
+  "Quirós · Papa Caliente 16:00 · 2026-12-23": "05 44 54 62 12 46",
+  "Quirós · Honduras 11:00 · 2026-12-23": "40 06 91 96 09 49",
+  "Quirós · Honduras 15:00 · 2026-12-23": "06 09 14 40",
+  "Quirós · Honduras 21:00 · 2026-12-23": "05 06 09 12 14 51",
+  "Quirós · Honduras 11:00 · 2026-12-24": "05 06 23 09 12 58",
+  "Quirós · El Salvador 11:00 · 2026-12-23": "54 71 73 21 28 59",
+  "Quirós · El Salvador 18:00 · 2026-12-23": "06 09 14 40",
+  "Quirós · El Salvador 21:00 · 2026-12-23": "05 06 09 12 14 51",
+  "Quirós · El Salvador 11:00 · 2026-12-24": "05 06 54 56 09 12",
+  "Viejito · Nicaragua 11:00 · 2026-12-23": "29 41 70 78 81 97",
+  "Viejito · Costa Rica 12:55 · 2026-12-23": "01 51 06",
+  "Viejito · Nicaragua 15:00 · 2026-12-23": "01 75 25 51 06 70",
+  "Viejito · Costa Rica 16:30 · 2026-12-23": "01 10 75 25 51 60",
+  "Viejito · Costa Rica 19:30 · 2026-12-23": "25 75 01 10 51 60",
+  "Viejito · Nicaragua 21:00 · 2026-12-23": "25 75 01 10 34 39",
+  "Viejito · Nicaragua 11:00 · 2026-12-24": "25 75 01 09 10 34",
+  "Viejito · Papa Caliente 11:30 · 2026-12-23": "01 51 06",
+  "Viejito · Papa Caliente 16:00 · 2026-12-23": "01 10 75 94 25 44",
+  "Viejito · Honduras 11:00 · 2026-12-23": "44 45 59 09 40 49",
+  "Viejito · Honduras 15:00 · 2026-12-23": "59 09 54",
+  "Viejito · Honduras 21:00 · 2026-12-23": "59 75 09 25 54 70",
+  "Viejito · Honduras 11:00 · 2026-12-24": "59 73 75 09 23 25",
+  "Viejito · El Salvador 11:00 · 2026-12-23": "01 06 23 51 56 73",
+  "Viejito · El Salvador 18:00 · 2026-12-23": "59 09 54",
+  "Viejito · El Salvador 21:00 · 2026-12-23": "59 75 09 25 54 70",
+  "Viejito · El Salvador 11:00 · 2026-12-24": "09 54 04 59 75 25"
+ }
+}

@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261223g';
+import { pChi2 } from './gordo.js?v=20261223h';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -42,11 +42,11 @@ export function relDia(iso) {
   return '';
 }
 /** Minutos desde ahora hasta la hora del sorteo en la fecha dada (negativo = ya pasó). */
-export function minutosPara(fecha, hora) {
+export function minutosPara(fecha, hora, ahora = new Date()) {
   const [H, M] = normHora(hora).split(':').map(Number);
   const d = parseISO(fecha);
   d.setHours(H, M, 0, 0);
-  return Math.round((d - new Date()) / 60000);
+  return Math.round((d - ahora) / 60000);
 }
 export function fmtFalta(min) {
   if (min < 60) return `${min} min`;
@@ -90,6 +90,24 @@ export function paisesActivos(sorteos) {
 
 /** ¿El sorteo se juega ese día? (`dias` = días de la semana, 0 domingo … 6 sábado; sin `dias` juega siempre) */
 export const juegaEn = (s, fecha) => (!s.desde || fecha >= s.desde) && (!s.dias || s.dias.includes(parseISO(fecha).getDay()));
+
+/** Minutos que se le dan a la carga automática antes de avisar que falta un resultado (la de Papa casi nunca entra). */
+const esperaAviso = (s) => (s.soloRecibe ? 20 : 45);
+/**
+ * Sorteos que ya jugaron y siguen sin resultado, del más nuevo al más viejo y dentro del día en orden de hora.
+ * `inicio(s)` = primera fecha con datos de ese sorteo: antes de ella no se le puede exigir nada.
+ */
+export function sorteosPendientes(sorteos, resIdx, { desde, hasta, inicio = () => desde, ahora = new Date() }) {
+  const cad = cadenaDe(sorteos), out = [];
+  for (let f = hasta; f >= desde; f = addDias(f, -1)) {
+    for (const s of cad) {
+      const ini = inicio(s);
+      if (!ini || f < ini || !juegaEn(s, f) || resIdx.has(claveRes(f, s.id))) continue;
+      if (minutosPara(f, s.hora, ahora) <= -esperaAviso(s)) out.push({ fecha: f, sorteo: s });
+    }
+  }
+  return out;
+}
 
 /**
  * Sorteos que alimentan el pronóstico de `s` en `fecha` (cadena con todos los países):

@@ -38,6 +38,8 @@ App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o 
 
 4. **Compartir pronóstico** y **Compartir resultados** (en Hoy y en Otros) abren WhatsApp con el mensaje escrito; quien comparte escoge el chat y lo envía. Se puede elegir una jaladera o todas, incluir la lista completa y copiar el texto. Los textos se arman en `js/compartir.js`.
 
+5. Si un sorteo ya jugó y su resultado no llegó, sale el aviso **Faltan N resultados**: con **Registrar** se escriben varios de una vez, con enlaces a las páginas donde verlos. Si alguno se registró mientras tanto, no se cambia. **No se jugó** quita el aviso solo en ese equipo.
+
 Todos ven lo mismo y en vivo: los datos están en Supabase.
 
 ## Carga automática de resultados
@@ -142,6 +144,7 @@ js/compartir.js     Mensajes para compartir por WhatsApp
 js/store.js         Datos: Supabase o modo local
 js/excel.js         Lector de Excel
 js/config.js        URL y llave pública de Supabase
+tests/              Pruebas automáticas (y una copia fija del historial de 2026)
 supabase/schema.sql Esquema de la base de datos (tablas, RLS, funciones con PIN y cron)
 supabase/functions/ Edge Functions: carga automática (sync-resultados, sync-region y sync-lotto) e IA del Gordo (gordo-ia)
 ```
@@ -155,6 +158,18 @@ python -m http.server 5173
 ```
 
 y abre http://localhost:5173. Con `?local` al final de la URL funciona sin Supabase (datos solo en ese navegador).
+
+## Pruebas automáticas
+
+Con Node 22 o más nuevo, sin instalar nada:
+
+```
+npm test
+```
+
+Comprueban, con una copia fija del historial de 2026, que los aciertos y pronósticos ya calculados no cambien; que Papa Caliente, Honduras y El Salvador no influyan donde no deben; las reglas de la cadena; los lectores de páginas; el Lotto; los mensajes de WhatsApp, y descuidos al publicar (versiones `?v=`, copias del servidor y horarios). **Correrlas antes de publicar.**
+
+Si una regla se cambia a propósito, `npm run test:actualizar` muestra qué aciertos y pronósticos cambian y los guarda como los nuevos esperados.
 
 ## Publicar en GitHub Pages
 

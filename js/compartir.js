@@ -1,6 +1,6 @@
 // Mensajes para compartir por WhatsApp. Solo arma texto con los datos que recibe: la app calcula el pronóstico
 // y los aciertos, así el mensaje dice lo mismo que la pantalla.
-import { fmtFecha, fmtHora } from './logic.js?v=20261223g';
+import { fmtFecha, fmtHora } from './logic.js?v=20261223h';
 
 /** Quita los signos que WhatsApp usa para dar formato, por si un alias los trae. */
 const limpio = (s) => String(s).replace(/[*_~`]/g, '').trim();

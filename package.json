@@ -1,0 +1,9 @@
+{
+  "name": "pronosticos-chances",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:actualizar": "node tests/actualizar-esperado.js"
+  }
+}
