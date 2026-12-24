@@ -36,6 +36,8 @@ App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o 
 2. Toca el sorteo que acaba de jugar, escribe el número y **Guardar**. La app salta al siguiente sorteo y muestra su pronóstico.
 3. La primera vez que se guarda algo se crea el **PIN del grupo**; luego se pide a quien registre datos (se puede recordar en cada equipo).
 
+4. **Compartir pronóstico** y **Compartir resultados** (en Hoy y en Otros) abren WhatsApp con el mensaje escrito; quien comparte escoge el chat y lo envía. Se puede elegir una jaladera o todas, incluir la lista completa y copiar el texto. Los textos se arman en `js/compartir.js`.
+
 Todos ven lo mismo y en vivo: los datos están en Supabase.
 
 ## Carga automática de resultados
@@ -136,6 +138,7 @@ js/app.js           Pantallas e interacción
 js/logic.js         Lógica del pronóstico (sin dependencias)
 js/gordo.js         Estadística y predicción del Gordo Navideño (sin dependencias)
 js/lotto.js         Estadística, sugerencias y pruebas del Lotto (sin dependencias)
+js/compartir.js     Mensajes para compartir por WhatsApp
 js/store.js         Datos: Supabase o modo local
 js/excel.js         Lector de Excel
 js/config.js        URL y llave pública de Supabase

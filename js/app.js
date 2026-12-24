@@ -1,8 +1,9 @@
-import { crearStore, PinError } from './store.js?v=20261223f';
-import * as L from './logic.js?v=20261223f';
-import { leerArchivoJaladeras } from './excel.js?v=20261223f';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223f';
-import * as Lt from './lotto.js?v=20261223f';
+import { crearStore, PinError } from './store.js?v=20261223g';
+import * as L from './logic.js?v=20261223g';
+import { leerArchivoJaladeras } from './excel.js?v=20261223g';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223g';
+import * as Lt from './lotto.js?v=20261223g';
+import * as W from './compartir.js?v=20261223g';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -33,6 +34,7 @@ const P = {
   chart: '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/>',
   trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>',
   ticket: '<path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4z"/><path d="M14 5v2M14 11v2M14 17v2"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
 };
 const I = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name]}</svg>`;
@@ -340,7 +342,7 @@ function renderCadena(proxId) {
   return `<div class="chain">
     <div class="chain-head"><h3>Cadena del día</h3>
       <span class="chain-paises">${paises.map(([p, c]) => `<span><i style="background:${c}"></i>${esc(p)}</span>`).join('')}</span>
-      <span class="chain-meta">${hechos} de ${cad.length} registrados</span></div>
+      <span class="chain-meta">${hechos} de ${cad.length} registrados</span>${botonCompartir('resultados')}</div>
     <div class="chain-track" style="--n:${cad.length}">${cad.map((s) => renderPill(s, s.id === proxId, ctxHoy(s))).join('')}</div>
     ${selPapa ? `<p class="chain-nota">${I('info')}<span>${NOTA_PAPA}</span></p>${avisoPapa()}` : ''}
     ${renderInformativos()}
@@ -363,6 +365,82 @@ function renderInformativos() {
         <span class="ir-txt"><span class="pill-pais"><i></i>${esc(corto(s.pais))}</span><b>${L.fmtHora(s.hora)}</b>${txt ? `<small>${txt}</small>` : ''}</span></button>`;
     }).join('')}</div>
   </div>`;
+}
+
+const esMovil = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const botonCompartir = (que) => `<button class="btn btn-sm btn-wa" data-act="compartir" data-v="${que}">${I('share')} Compartir ${que === 'pronostico' ? 'pronóstico' : 'resultados'}</button>`;
+
+/** Texto para WhatsApp de lo que se está viendo (Hoy u Otros). `jal`: id de una jaladera o 'todas'. */
+function textoCompartir({ que, jal, completa, enlace }) {
+  const f = state.fecha, region = state.view === 'region';
+  const listas = jal === 'todas' ? state.listas : [listaPorId(jal)].filter(Boolean);
+  const link = enlace ? location.origin + location.pathname : '';
+  const deRegion = ctxRegion();
+  const cadena = region ? deRegion.sorteos.filter((s) => L.juegaEn(s, f)) : cadenaHoy();
+  const ctxDe = (s) => (region ? deRegion : ctxHoy(s));
+  if (que === 'pronostico') {
+    const s = cadena.find((x) => x.id === (region ? state.region.sel[deRegion.cod] : state.selId));
+    if (!s) return '';
+    const ctx = ctxDe(s), grupos = L.fuentesDe(s, f, ctx.cadena ?? ctx.sorteos, ctx.resIdx);
+    return W.textoPronostico({
+      sorteo: s, fecha: f, res: resDe(f, s.id, ctx), grupos, completa, enlace: link,
+      listas: listas.map((l) => {
+        const p = L.pronostico(grupos, l.datos);
+        return { nombre: l.nombre, p, pe: p.top ? L.pronosticoEstadistico(p, ctx.modelo(f, l.id), s.pais, f) : null };
+      }),
+    });
+  }
+  const fila = (s, ctx, conAciertos = true) => {
+    const res = resDe(f, s.id, ctx);
+    return { sorteo: s, res, futuro: L.minutosPara(f, s.hora) > 0,
+      aciertos: res && conAciertos ? listas.filter((l) => ctx.evs.get(l.id)?.get(res.id)?.acierto).map((l) => l.nombre) : [] };
+  };
+  return W.textoResultados({
+    titulo: region ? `Resultados de ${L.REGION[deRegion.cod].nombre}` : 'Resultados del día',
+    fecha: f, enlace: link, jaladeras: listas.map((l) => l.nombre), filas: cadena.map((s) => fila(s, ctxDe(s))),
+    informativos: region ? [] : ['HN', 'SV'].map((c) => ctxRegion(c)).filter(Boolean)
+      .flatMap((ctx) => ctx.sorteos.filter((s) => L.juegaEn(s, f)).map((s) => fila(s, ctx, false)))
+      .sort((a, b) => a.sorteo.hora.localeCompare(b.sorteo.hora)),
+  });
+}
+
+/** Ventana para escoger qué compartir, ver el mensaje y abrir WhatsApp o copiarlo. */
+function modalCompartir(que) {
+  const op = { que, jal: state.jalId, completa: false, enlace: true };
+  const seg = (k, titulo, ops) => `<div class="seg wa-seg" role="group" aria-label="${titulo}">${ops.map(([v, t]) => `<button type="button" data-k="${k}" data-v="${v}">${esc(t)}</button>`).join('')}</div>`;
+  const varias = state.listas.length > 1;
+  const m = modal(`<div class="modal-form wa">
+    <h3>Compartir por WhatsApp</h3>
+    ${seg('que', 'Qué compartir', [['pronostico', 'Pronóstico'], ['resultados', 'Resultados del día']])}
+    ${varias ? `<div class="wa-jal"><span class="eyebrow">Jaladera</span>${seg('jal', 'Jaladera', [...state.listas.map((l) => [l.id, l.nombre]), ['todas', state.listas.length === 2 ? 'Las dos' : 'Todas']])}</div>` : ''}
+    <div class="wa-previa" tabindex="0" aria-label="Vista previa del mensaje" aria-live="polite"></div>
+    <label class="check" data-solo="pronostico"><input type="checkbox" data-k="completa"> Incluir la lista completa de números</label>
+    <label class="check"><input type="checkbox" data-k="enlace" checked> Incluir el enlace de la app</label>
+    <div class="modal-actions"><button class="btn btn-ghost" data-close>Cancelar</button>
+      <button class="btn" data-copiar>${I('copy')} Copiar</button>
+      <a class="btn btn-wa-solid" target="_blank" rel="noopener">${I('share')} Abrir WhatsApp</a></div>
+    <p class="hint">Se abre con el mensaje escrito; tú escoges el chat y lo envías.</p></div>`);
+  const previa = $('.wa-previa', m.el), abrir = $('.btn-wa-solid', m.el), copiar = $('[data-copiar]', m.el);
+  let texto = '';
+  const pintar = () => {
+    texto = textoCompartir(op);
+    $$('.wa-seg button', m.el).forEach((b) => { const on = String(op[b.dataset.k]) === b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('[data-solo]', m.el).hidden = op.que !== 'pronostico';
+    previa.innerHTML = texto ? esc(texto).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\n)_([^_\n]+)_/g, '$1<i>$2</i>')
+      : `<span class="muted">${op.que === 'pronostico' ? 'Este sorteo todavía no tiene pronóstico: faltan los resultados anteriores.' : 'Todavía no hay resultados en esta fecha.'}</span>`;
+    copiar.disabled = !texto;
+    if (texto) abrir.href = W.urlWhatsApp(texto, esMovil()); else abrir.removeAttribute('href');
+    abrir.classList.toggle('off', !texto); abrir.setAttribute('aria-disabled', !texto);
+  };
+  $$('.wa-seg button', m.el).forEach((b) => b.addEventListener('click', () => {
+    op[b.dataset.k] = b.dataset.k === 'jal' && b.dataset.v !== 'todas' ? Number(b.dataset.v) : b.dataset.v; pintar();
+  }));
+  $$('input[data-k]', m.el).forEach((c) => c.addEventListener('change', () => { op[c.dataset.k] = c.checked; pintar(); }));
+  copiar.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(texto); toast('Mensaje copiado: pégalo en el chat', 'ok'); }
+    catch { toast('No se pudo copiar', 'error'); }
+  });
+  pintar();
 }
 
 function renderPill(s, esProx, ctx = CTX_MAIN) {
@@ -405,6 +483,7 @@ function renderDetalle(s, ctx = CTX_MAIN) {
         <span class="eyebrow">Pronóstico para</span>
         <h2>${esc(s.pais)} <span class="accent">${L.fmtHora(s.hora)}</span></h2>
         <div class="status-line"><span>${L.fmtFecha(f, true)}</span><span class="dot-sep"></span><span class="row" style="gap:6px">${estado}</span></div>
+        ${pe ? botonCompartir('pronostico') : ''}
       </div>
       ${renderResultado(s, r, p, ctx)}
     </header>
@@ -776,7 +855,7 @@ function renderRegionPronostico(ctx) {
       <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button></div>` : ''}
     <section class="chains"><div class="chain chain-reg">
       <div class="chain-head"><h3>Cadena de ${esc(L.REGION[ctx.cod].nombre)}</h3>
-        <span class="chain-meta">${hechos} de ${delDia.length} registrados</span></div>
+        <span class="chain-meta">${hechos} de ${delDia.length} registrados</span>${botonCompartir('resultados')}</div>
       <div class="chain-track" style="--n:${delDia.length}">${delDia.map((s) => renderPill(s, s.id === prox?.id, ctx)).join('')}</div>
       <p class="chain-nota">${I('info')}<span>${ctx.cod === 'PC' ? NOTA_PAPA : 'El primer sorteo se pronostica con los del día anterior y los demás con los anteriores del mismo día, usando la jaladera que tengas elegida.'}</span></p>
       ${ctx.cod === 'PC' ? avisoPapa() : ''}
@@ -2320,6 +2399,7 @@ const ACCIONES = {
     guardarJugada([...s]); render();
   },
   lottoLimpiar: () => { guardarJugada([]); render(); },
+  compartir: (b) => modalCompartir(b.dataset.v),
   lottoCopiar: async (b) => {
     try { await navigator.clipboard.writeText(b.dataset.texto); toast('Copiadas: pégalas en el chat del grupo', 'ok'); }
     catch { toast('No se pudo copiar', 'error'); }
