@@ -1,8 +1,8 @@
-import { crearStore, PinError } from './store.js?v=20261216b';
-import * as L from './logic.js?v=20261216b';
-import { leerArchivoJaladeras } from './excel.js?v=20261216b';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261216b';
-import * as Lt from './lotto.js?v=20261216b';
+import { crearStore, PinError } from './store.js?v=20261223a';
+import * as L from './logic.js?v=20261223a';
+import { leerArchivoJaladeras } from './excel.js?v=20261223a';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223a';
+import * as Lt from './lotto.js?v=20261223a';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -47,7 +47,10 @@ const pref = {
 };
 
 // ================================================================ Estado
-const VISTAS = ['hoy', 'region', 'lotto', 'gordo', 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
+// La pestaña del Gordo Navideño solo se usa en diciembre, antes del sorteo. Para volver a mostrarla:
+// poner esto en true, agregar su botón en index.html y actualizar GORDO_2026 en gordo.js.
+const GORDO_ACTIVO = false;
+const VISTAS = ['hoy', 'region', 'lotto', ...(GORDO_ACTIVO ? ['gordo'] : []), 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
 const vistaHash = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'hoy'; };
 
 const state = {
@@ -56,8 +59,10 @@ const state = {
   selId: null,
   editando: false,
   hl: null,
-  sorteos: [], resultados: [], jal: {},
-  resIdx: new Map(), ev: new Map(),
+  sorteos: [], resultados: [],
+  // Jaladeras: todas las listas, la que está en uso (jalId) y sus números (jal)
+  listas: [], jalId: Number(pref.get('jaladera')) || null, jal: {}, destinoImportar: null,
+  resIdx: new Map(), evs: new Map(), ev: new Map(),
   histMes: L.hoyISO().slice(0, 7),
   statsRango: 90,
   jalBuscar: '',
@@ -75,7 +80,7 @@ const state = {
   // Lotto (JPS)
   lotto: {
     sorteos: null, sugerencias: [], sync: null, soloNube: false, err: null, sincronizando: false, cache: {},
-    sub: 'sugerencias', tombola: 'lotto', periodo: '2026', ver: 20,
+    sub: 'sugerencias', detalle: false, verReg: 3, tombola: 'lotto', periodo: '2026', ver: 20,
     jugada: (() => { try { const j = JSON.parse(pref.get('lottoJugada') || '[]'); return Array.isArray(j) ? j.filter((n) => Number.isInteger(n) && n >= 0 && n <= 40).slice(0, 5) : []; } catch { return []; } })(),
   },
 };
@@ -93,10 +98,11 @@ async function recargar() {
     state.sync = sync;
     state.sorteos = d.sorteos;
     state.resultados = d.resultados;
-    state.jal = d.jal;
+    state.listas = d.listas;
     state.resIdx = L.indexarResultados(d.resultados);
-    state.ev = L.evaluarTodo(d.sorteos, d.resultados, state.resIdx, d.jal);
+    state.evs = new Map(d.listas.map((l) => [l.id, L.evaluarTodo(d.sorteos, d.resultados, state.resIdx, l.datos)]));
     state.modelos = new Map();
+    ponerJaladera(state.jalId);
     if (reg) { state.region.filas = reg.filas; state.region.sync = reg.sync; state.region.soloNube = !!reg.soloNube; state.region.err = null; }
     procesarRegion();
     if (lot) {
@@ -112,6 +118,14 @@ async function recargar() {
   state.cargando = false;
   render();
 }
+/** Deja en uso la jaladera `id` (o la primera si ya no existe). Los aciertos de todas ya están calculados. */
+function ponerJaladera(id) {
+  const l = state.listas.find((x) => x.id === id) || state.listas[0];
+  state.jalId = l?.id ?? null;
+  state.jal = l?.datos ?? {};
+  state.ev = state.evs.get(state.jalId) ?? new Map();
+}
+const listaPorId = (id) => state.listas.find((l) => l.id === id);
 const activos = () => state.sorteos.filter((s) => s.activo).sort((a, b) => a.hora.localeCompare(b.hora));
 /** Contexto de datos de la cadena principal (CR/Nica); la región usa ctxRegion(). */
 const CTX_MAIN = {
@@ -119,18 +133,21 @@ const CTX_MAIN = {
   get sorteos() { return state.sorteos; },
   get resIdx() { return state.resIdx; },
   get ev() { return state.ev; },
+  get evs() { return state.evs; },
+  get resultados() { return state.resultados; },
   get selId() { return state.selId; },
-  modelo: (f) => modeloPara(f),
+  modelo: (f, id) => modeloPara(f, id),
 };
 const resDe = (fecha, id, ctx = CTX_MAIN) => ctx.resIdx.get(L.claveRes(fecha, id)) || null;
 const sorteoPorId = (id) => state.sorteos.find((s) => s.id === id);
 /** De dónde salió un resultado (solo para los cargados por el sistema; no se muestran nombres). */
 const origen = (r) => (/^Auto/.test(r.autor || '') ? 'Cargado automáticamente' : r.autor === 'Carga histórica' ? 'Carga histórica' : '');
 const hayJaladeras = () => Object.keys(state.jal).length > 0;
-/** Modelo estadístico entrenado con los resultados anteriores a `fecha` (se guarda en memoria). */
-function modeloPara(fecha) {
-  if (!state.modelos.has(fecha)) state.modelos.set(fecha, L.entrenarModelo(state.sorteos, state.resultados, state.resIdx, state.jal, fecha));
-  return state.modelos.get(fecha);
+/** Modelo estadístico de una jaladera, entrenado con los resultados anteriores a `fecha` (se guarda en memoria). */
+function modeloPara(fecha, id = state.jalId) {
+  const k = `${id}|${fecha}`;
+  if (!state.modelos.has(k)) state.modelos.set(k, L.entrenarModelo(state.sorteos, state.resultados, state.resIdx, listaPorId(id)?.datos ?? {}, fecha));
+  return state.modelos.get(k);
 }
 const fmtPct = (x) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0).replace('.', ',')}%`;
 const fmtEf = (x) => `×${x.toFixed(2).replace('.', ',')}`;
@@ -161,6 +178,82 @@ function renderCargando() {
 function renderError() {
   return `<div class="empty" style="margin-top:40px">${I('alert')}<strong>No se pudo cargar la información</strong>
     <p>${esc(state.error)}</p><button class="btn btn-primary" data-act="reintentar">Reintentar</button></div>`;
+}
+
+// ================================================================ Varias jaladeras: interruptor y comparación
+/** Aciertos de cada jaladera en los sorteos de `ctx` desde una fecha. */
+function aciertosPorLista(ctx, desde = '0000-00-00') {
+  const activo = new Set(ctx.sorteos.filter((s) => s.activo !== false).map((s) => s.id));
+  const ids = ctx.resultados.filter((r) => r.fecha >= desde && r.fecha <= L.hoyISO() && activo.has(r.sorteo_id)).map((r) => r.id);
+  return { ids, filas: state.listas.map((l) => ({ l, ...L.resumirAciertos(ids.map((id) => ctx.evs.get(l.id)?.get(id)).filter(Boolean)) })) };
+}
+/** Interruptor para cambiar de jaladera; cada opción muestra los aciertos que habría tenido. */
+function renderInterruptor(ctx = CTX_MAIN, desde, periodo = 'en todo el historial') {
+  if (state.listas.length < 2) return '';
+  const { filas } = aciertosPorLista(ctx, desde);
+  return `<section class="jal-switch" role="radiogroup" aria-label="Jaladera en uso">
+    <div class="js-tit"><b>Jaladera en uso</b><small>Aciertos ${periodo}</small></div>
+    <div class="js-ops">${filas.map((x) => {
+      const on = x.l.id === state.jalId;
+      return `<button class="js-op${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-act="usarJal" data-id="${x.l.id}">
+        <span class="js-dot"></span><span class="js-txt"><b>${esc(x.l.nombre)}</b><small>${x.n ? `${x.a} de ${x.n} · ${fmtPct(x.pct)}` : 'Sin datos todavía'}</small></span></button>`;
+    }).join('')}</div>
+  </section>`;
+}
+
+/** Tarjeta que compara todas las jaladeras y dice cuál va mejor (y si la diferencia puede ser suerte). */
+function renderComparacion(ctx, desde, periodo) {
+  if (state.listas.length < 2) return '';
+  const { ids, filas } = aciertosPorLista(ctx, desde);
+  const con = filas.filter((x) => x.n).sort((a, b) => b.razon - a.razon);
+  if (con.length < 2) return '';
+  const [mejor, segunda] = con;
+  // Con 3 o más jaladeras se exige más, porque alguna siempre va a salir "ganadora" por casualidad
+  const prueba = L.compararPareado(ids, ctx.evs.get(mejor.l.id), ctx.evs.get(segunda.l.id));
+  const clara = prueba.p * (con.length - 1) < 0.05 && mejor.razon > 1;
+  const max = Math.max(...con.map((x) => Math.max(x.pct, x.azar))) * 1.15 || 1;
+  const signo = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(0)}`;
+  return `<div class="card comp-card">
+    <h3>${I('target')} ¿Cuál jaladera conviene más?</h3>
+    <p class="sub">Los aciertos que habría tenido cada una ${periodo}, con los mismos sorteos. La raya marca lo que daría el azar con esa cantidad de números.</p>
+    <div class="comp-filas">${con.map((x, i) => {
+      const on = x.l.id === state.jalId, dif = x.a - x.esp;
+      return `<button class="comp-fila${on ? ' on' : ''}" data-act="usarJal" data-id="${x.l.id}" aria-pressed="${on}">
+        <span class="cf-nom"><b>${esc(x.l.nombre)}</b>${i === 0 ? `<span class="badge gold">${I('trophy')} Va mejor</span>` : ''}${on ? '<span class="badge ok">En uso</span>' : ''}</span>
+        <span class="cf-num"><strong>${x.a}</strong> aciertos de ${x.n} · <b>${fmtPct(x.pct)}</b></span>
+        <span class="cf-bar"><i style="width:${((x.pct / max) * 100).toFixed(1)}%"></i><em style="left:${((x.azar / max) * 100).toFixed(1)}%"></em></span>
+        <small>~${Math.round(x.prom)} números por sorteo · el azar daría ${Math.round(x.esp)} aciertos (<b class="${dif > 0.5 ? 'up' : dif < -0.5 ? 'down' : ''}">${signo(dif)}</b>)</small>
+      </button>`;
+    }).join('')}</div>
+    <div class="veredicto ${clara ? 'ok' : 'warn'}">${I(clara ? 'check' : 'info')}<p><b>${clara ? `Conviene la ${esc(mejor.l.nombre)}.` : `Por ahora va mejor la ${esc(mejor.l.nombre)}, pero no es seguro.`}</b>
+      ${clara ? 'La ventaja es más grande de lo que explica la suerte.' : `Una diferencia así puede salir por pura suerte (p = ${prueba.p.toFixed(2).replace('.', ',')}; haría falta menos de ${(0.05 / (con.length - 1)).toFixed(con.length > 2 ? 3 : 2).replace('.', ',')}). Con más sorteos se va a ver mejor.`}</p></div>
+  </div>`;
+}
+
+/** Para un sorteo: el número que daría cada jaladera y los que coinciden en todas. */
+function renderPorJaladera(s, ctx, grupos, r) {
+  if (state.listas.length < 2) return '';
+  const f = state.fecha;
+  const filas = state.listas.map((l) => {
+    const p = L.pronostico(grupos, l.datos);
+    return { l, p, pe: p.top ? L.pronosticoEstadistico(p, ctx.modelo(f, l.id), s.pais, f) : null };
+  });
+  const con = filas.filter((x) => x.pe);
+  if (!con.length) return '';
+  const comunes = con.length > 1 ? con[0].pe.ranking.filter((c) => con.every((x) => x.p.map.has(c.numero))).map((c) => c.numero) : [];
+  return `<section class="por-jal">
+    <div class="panel-head"><h3>Este sorteo con cada jaladera</h3><span class="hint">Toca una para usarla</span></div>
+    <div class="pj-grid">${filas.map((x) => {
+      const on = x.l.id === state.jalId, c = r && x.p.map.get(r.numero);
+      return `<button class="pj${on ? ' on' : ''}" data-act="usarJal" data-id="${x.l.id}" aria-pressed="${on}">
+        <span class="pj-nom"><b>${esc(x.l.nombre)}</b>${on ? '<span class="badge ok">En uso</span>' : ''}</span>
+        ${x.pe ? `<span class="pj-nums">${ball(x.pe.top.numero, 'md', 'gold')}${x.pe.ranking.slice(1, 5).map((n) => ball(n.numero, 'sm')).join('')}</span>
+          <small>${x.p.ranking.length} números en total${r ? ` · ${c ? `<b class="up">tenía el ${r.numero}</b>` : `no tenía el ${r.numero}`}` : ''}</small>` : '<small>Sin números para este sorteo</small>'}
+      </button>`;
+    }).join('')}</div>
+    ${con.length > 1 ? `<p class="pj-com">${comunes.length ? `<b>Coinciden en ${con.length === 2 ? 'las dos' : 'todas'}:</b> ${comunes.map((n) => `<button class="chip${r?.numero === n ? ' hit' : ''}" data-act="hl" data-n="${n}">${n}</button>`).join('')}`
+      : 'Ningún número coincide entre las jaladeras en este sorteo.'}</p>` : ''}
+  </section>`;
 }
 
 // ================================================================ Vista: HOY
@@ -195,6 +288,7 @@ function renderHoy() {
 
   return `
     ${renderDayBar()}
+    ${renderInterruptor()}
     ${!hayJaladeras() ? `<div class="alert">${I('upload')}<div class="alert-text"><strong>Falta cargar la lista de jaladeras</strong>
       <span class="muted">Importa tu Excel para ver los números probables.</span></div>
       <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button></div>` : ''}
@@ -284,6 +378,7 @@ function renderDetalle(s, ctx = CTX_MAIN) {
       </div>
       <aside class="panel picks">${renderPicks(p, r, pe, f, ctx)}</aside>
     </div>
+    ${renderPorJaladera(s, ctx, grupos, r)}
   </section>`;
 }
 
@@ -435,6 +530,7 @@ function renderHistorial() {
         <button class="icon-btn" data-act="mes" data-d="1" aria-label="Mes siguiente" ${mes >= mesActual ? 'disabled' : ''}>${I('right')}</button>
       </div>
     </div>
+    ${renderInterruptor(CTX_MAIN, `${mes}-01`, mes === mesActual ? 'de este mes' : `desde ${MESES[m - 1].toLowerCase()}`)}
     <div class="kpis">
       <div class="kpi"><span>Resultados del mes</span><strong>${delMes.length}</strong></div>
       <div class="kpi accent"><span>Aciertos con la jaladera</span><strong>${ac}</strong><small>de ${evs.length} con pronóstico</small></div>
@@ -498,7 +594,9 @@ function renderStats() {
   const recientes = [...aciertos].sort((a, b) => b.r.fecha.localeCompare(a.r.fecha) || b.r.created_at?.localeCompare(a.r.created_at || '') || 0).slice(0, 6);
 
   return `
-    <div class="page-head"><div><h1>Estadísticas</h1><p>Cómo le ha ido a la jaladera ${rango ? `en los últimos ${rango} días` : 'desde el inicio'}.</p></div>${seg}</div>
+    <div class="page-head"><div><h1>Estadísticas</h1><p>Cómo le ha ido a la ${state.listas.length > 1 ? esc(listaPorId(state.jalId).nombre) : 'jaladera'} ${rango ? `en los últimos ${rango} días` : 'desde el inicio'}.</p></div>${seg}</div>
+    ${renderInterruptor(CTX_MAIN, desde, rango ? `en ${rango} días` : 'en todo el historial')}
+    ${renderComparacion(CTX_MAIN, desde, rango ? `en los últimos ${rango} días` : 'desde el inicio')}
     <div class="kpis">
       <div class="kpi"><span>Resultados registrados</span><strong>${res.length}</strong></div>
       <div class="kpi accent"><span>Aciertos</span><strong>${aciertos.length}</strong><small>de ${evs.length} con pronóstico</small></div>
@@ -562,7 +660,8 @@ function procesarRegion() {
     const sorteos = L.sorteosRegion(cod);
     const resultados = L.resultadosRegion(R.filas, cod);
     const resIdx = L.indexarResultados(resultados);
-    R.datos.set(cod, { sorteos, resultados, resIdx, ev: L.evaluarTodo(sorteos, resultados, resIdx, state.jal), modelos: new Map() });
+    const evs = new Map(state.listas.map((l) => [l.id, L.evaluarTodo(sorteos, resultados, resIdx, l.datos)]));
+    R.datos.set(cod, { sorteos, resultados, resIdx, evs, modelos: new Map() });
   }
 }
 /** Contexto de datos de un país de la región (misma forma que CTX_MAIN). */
@@ -571,10 +670,11 @@ function ctxRegion(cod = state.region.cod) {
   if (!d) return null;
   return {
     tipo: 'region', cod, actSel: 'regSel', form: 'resultadoRegion', actBorrar: 'borrarResRegion',
-    sorteos: d.sorteos, resultados: d.resultados, resIdx: d.resIdx, ev: d.ev, selId: state.region.sel[cod],
-    modelo: (f) => {
-      if (!d.modelos.has(f)) d.modelos.set(f, L.entrenarModelo(d.sorteos, d.resultados, d.resIdx, state.jal, f));
-      return d.modelos.get(f);
+    sorteos: d.sorteos, resultados: d.resultados, resIdx: d.resIdx, evs: d.evs, ev: d.evs.get(state.jalId) ?? new Map(), selId: state.region.sel[cod],
+    modelo: (f, id = state.jalId) => {
+      const k = `${id}|${f}`;
+      if (!d.modelos.has(k)) d.modelos.set(k, L.entrenarModelo(d.sorteos, d.resultados, d.resIdx, listaPorId(id)?.datos ?? {}, f));
+      return d.modelos.get(k);
     },
   };
 }
@@ -628,6 +728,7 @@ function renderRegionPronostico(ctx) {
   const prox = state.fecha === hoy ? ctx.sorteos.find((s) => !resDe(hoy, s.id, ctx) && L.minutosPara(hoy, s.hora) > 0) : null;
   const hechos = ctx.sorteos.filter((s) => resDe(state.fecha, s.id, ctx)).length;
   return `${renderDayBar()}
+    ${renderInterruptor(ctx, undefined, `en ${esc(L.REGION[ctx.cod].nombre)}`)}
     ${!hayJaladeras() ? `<div class="alert">${I('upload')}<div class="alert-text"><strong>Falta cargar la lista de jaladeras</strong>
       <span class="muted">Importa tu Excel para ver los números probables.</span></div>
       <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button></div>` : ''}
@@ -635,7 +736,7 @@ function renderRegionPronostico(ctx) {
       <div class="chain-head"><h3>Cadena de ${esc(L.REGION[ctx.cod].nombre)}</h3>
         <span class="chain-meta">${hechos} de ${ctx.sorteos.length} registrados</span></div>
       <div class="chain-track" style="--n:${ctx.sorteos.length}">${ctx.sorteos.map((s) => renderPill(s, s.id === prox?.id, ctx)).join('')}</div>
-      <p class="chain-nota">${I('info')}<span>El primer sorteo se pronostica con los del día anterior y los demás con los anteriores del mismo día, usando la misma jaladera del grupo.</span></p>
+      <p class="chain-nota">${I('info')}<span>El primer sorteo se pronostica con los del día anterior y los demás con los anteriores del mismo día, usando la jaladera que tengas elegida.</span></p>
     </div></section>
     ${sel ? renderDetalle(sel, ctx) : ''}`;
 }
@@ -686,6 +787,7 @@ function renderRegionStats(ctx) {
 
   return `
     <div class="reg-tools"><p class="muted">${rango ? `Últimos ${rango} días` : 'Todo el historial'} · ${res.length} sorteos desde el ${L.fmtFecha(res[0].fecha)}</p>${seg}</div>
+    ${renderComparacion(ctx, desde, rango ? `en los últimos ${rango} días` : 'desde el inicio')}
     <div class="kpis">
       <div class="kpi"><span>Sorteos analizados</span><strong>${res.length}</strong><small>el azar espera ${dec2(esperado)} salidas por número</small></div>
       <div class="kpi accent"><span>El que más sale</span><strong class="kpi-ball">${ball(top[0].n, 'sm', 'gold')} ${vez(top[0].c)}</strong><small>${top[1] ? `le sigue el ${top[1].n} (${vez(top[1].c)})` : ''}</small></div>
@@ -749,7 +851,7 @@ function renderRegionStats(ctx) {
         <li><b>Resultados:</b> La Diaria de Loto ${esc(nombre)}${ctx.cod === 'SV' ? ' (sorteos de 11 AM y 9 PM)' : ' (11 AM, 3 PM y 9 PM)'}. Se cargan solos cada 10 minutos cuando dos páginas coinciden
           (${ctx.cod === 'SV' ? 'la página oficial de Loto El Salvador y magayo' : 'DataLoto, Bolita Sabia y magayo'}); con una sola fuente se espera 20 minutos.</li>
         <li><b>Historial:</b> todo 2026, comparado entre dos o tres páginas antes de cargarlo; donde no coincidían se usó el dato que confirmaba una tercera${ctx.cod === 'SV' ? ' o la página oficial' : ''}.</li>
-        <li><b>Pronóstico:</b> la misma jaladera y el mismo modelo del grupo, entrenados solo con los resultados de ${esc(nombre)}.</li>
+        <li><b>Pronóstico:</b> la jaladera que tengas elegida y el mismo modelo del grupo, entrenados solo con los resultados de ${esc(nombre)}.</li>
       </ul>
     </div>`;
 }
@@ -935,12 +1037,9 @@ function renderLotto() {
 }
 
 function renderLottoSugerencias() {
-  const T = state.lotto, g = lottoSugerencias(), m = lottoModelo(), bt = lottoBacktest(), reg = lottoRegistro();
+  const T = state.lotto, g = lottoSugerencias(), m = lottoModelo(), reg = lottoRegistro();
   const p = T.sorteos.at(-1).premios || {};
   const cob = Lt.probCobertura(g.secuencias.length), cobAmbas = 1 - (1 - cob) ** 2;
-  const per = lottoCache('a|lotto|2026', () => Lt.analizarLotto(T.sorteos.filter((s) => s.fecha >= '2026-01-01'), { tombola: 'lotto', previos: T.sorteos.filter((s) => s.fecha < '2026-01-01') }));
-  const conPremio = (d) => d.slice(2).reduce((a, b) => a + b, 0);
-  const pAzar = 1 - Lt.probAciertos(0) - Lt.probAciertos(1);
   const premio = (k, rev) => {
     if (k === 5) { const v = p[rev ? 'acumuladoRevancha' : 'acumulado']; return v ? colones(v) : '—'; }
     const v = p[PREMIO_K[k] + (rev ? 'Revancha' : '')];
@@ -949,22 +1048,61 @@ function renderLottoSugerencias() {
   const texto = `Lotto #${g.sorteo}\n` + g.secuencias.map((q, i) => `${i + 1}) ${q.nums.map(LN).join(' - ')}`).join('\n');
   return `
   <div class="sug-head">
-    <div><h3>Secuencias para el sorteo #${g.sorteo}</h3>
-      <p class="muted">${L.fmtFecha(g.fecha, true)} · ${g.guardada ? `Congeladas ${haceCuanto(g.created_at)}: no cambian aunque entren más datos` : 'Calculadas con todos los sorteos hasta hoy'}</p></div>
+    <div><h3>Tus 3 jugadas para el sorteo #${g.sorteo}</h3>
+      <p class="muted">${L.fmtFecha(g.fecha, true)} · 7:30 p. m.</p></div>
     <button class="btn btn-sm" data-act="lottoCopiar" data-texto="${esc(texto)}">${I('copy')} Copiar las 3</button>
   </div>
   <div class="sug-grid">${g.secuencias.map((q, i) => `
     <div class="sug-card">
-      <div class="sug-top"><span class="sug-n">${i + 1}</span><b>Secuencia ${i + 1}</b>
+      <div class="sug-top"><span class="sug-n">${i + 1}</span><b>Jugada ${i + 1}</b>
         <button class="btn btn-sm btn-ghost" data-act="lottoUsar" data-i="${i}" data-tip="Ver cómo le habría ido en el historial">${I('target')} Revisar</button></div>
       <div class="sug-balls">${q.nums.map((n) => ball(LN(n), 'md', 'gold')).join('')}</div>
-      <div class="sug-meta"><span>Suma <b>${q.suma}</b></span><span><b>${q.pares}</b> pares · <b>${5 - q.pares}</b> impares</span><span><b>${q.bajos}</b> bajos · <b>${5 - q.bajos}</b> altos</span></div>
     </div>`).join('')}
   </div>
-  <div class="gordo-honest">${I('info')}<p><b>Siendo honestos:</b> cualquier jugada tiene <b>1 en 749 398</b> de pegar los 5 y <b>${pct(pAzar, 1)}</b> de llevarse algún premio (2 o más aciertos).
-    Ningún modelo puede subir eso. Lo que sí se puede hacer bien: jugar combinaciones con la forma de un sorteo real, que poca gente juega (si pegan, no se reparte el premio) y que no se pisen entre ellas.
-    Con estas 3, la probabilidad de que <b>al menos una</b> tenga premio es <b>${pct(cob, 1)}</b> en el Lotto y <b>${pct(cobAmbas, 1)}</b> contando la Revancha.</p></div>
+  <div class="card lotto-faq">
+    <h3>${I('info')} ¿Estos números cambian?</h3>
+    <ul>
+      <li><b>Sí, en cada sorteo.</b> Estas 3 jugadas son solo para el #${g.sorteo}. El sorteo siguiente tendrá otras.</li>
+      <li><b>Hasta que se juegue, quedan fijas.</b> Si entras varias veces, o entra otra persona, salen las mismas${g.guardada ? ` (se guardaron ${haceCuanto(g.created_at)})` : ''}.</li>
+      <li><b>Cuando sale el resultado, se hacen 3 nuevas.</b> Pasa solo, unos 20 minutos después del sorteo. El resultado se suma al historial y las nuevas repiten como máximo un número del Lotto que acaba de salir.</li>
+      <li><b>El resultado no "avisa" cuál sigue.</b> ${m.uniforme ? `En ${T.sorteos.length} sorteos ningún número ha mostrado ventaja, así que se eligen al azar entre combinaciones con forma normal y poco jugadas.` : `La historia pesa un ${pct(m.peso, 0)}; el resto es azar.`}</li>
+    </ul>
+  </div>
 
+  <div class="card">
+    <h3>${I('lock')} Cómo les fue a las jugadas anteriores</h3>
+    <p class="sub">Lo que sugirió la app antes de cada sorteo y lo que salió de verdad. Con 2 aciertos o más ya hay premio.</p>
+    ${reg.length ? `<div class="reg-lista">${reg.slice(0, T.verReg).map((r) => {
+      const mejor = Math.max(...r.lotto, ...r.revancha), rv = r.s.revancha || [];
+      const res = (tit, nums, col) => `<div class="rl-res"><span class="lr-tag">${tit}</span><div class="lh-balls">${ordenados(nums).map((n) => bolaL(n, 'xs', '', col)).join('')}</div></div>`;
+      return `<div class="rl">
+        <div class="rl-head"><b>#${r.s.sorteo}</b><span class="muted">${L.fmtFecha(r.s.fecha)}</span>${mejor >= 2 ? `<span class="badge ok">${I('trophy')} Hubo premio</span>` : '<span class="badge">Sin premio</span>'}</div>
+        <div class="rl-salio"><span class="eyebrow">Salió</span>${res('Lotto', r.s.numeros, LOTTO_COL)}${rv.length ? res('Revancha', rv, REV_COL) : ''}</div>
+        <div class="rl-jug"><span class="eyebrow">Jugadas sugeridas</span>${r.g.secuencias.map((q, i) => `<div class="rl-fila">
+          <span class="sug-n">${i + 1}</span>
+          <div class="lh-balls">${q.nums.map((n) => { const a = r.s.numeros.includes(n), b = rv.includes(n); return ball(LN(n), 'xs', a || b ? 'gold' : 'apagada', a ? `box-shadow:0 0 0 3px ${LOTTO_COL}` : b ? `box-shadow:0 0 0 3px ${REV_COL}` : ''); }).join('')}</div>
+          <span class="rl-ac"><b class="${r.lotto[i] >= 2 ? 'up' : ''}">${r.lotto[i]}</b> en Lotto · <b class="${r.revancha[i] >= 2 ? 'up' : ''}">${r.revancha[i]}</b> en Revancha</span></div>`).join('')}</div>
+      </div>`;
+    }).join('')}</div>
+    <div class="legend"><span><i class="aro" style="--c:${LOTTO_COL}"></i> acertó en Lotto</span><span><i class="aro" style="--c:${REV_COL}"></i> acertó en Revancha</span></div>
+    ${reg.length > T.verReg ? `<button class="btn btn-ghost btn-block" data-act="lottoMasReg">Ver más sorteos</button>` : ''}`
+    : `<div class="empty">${I('clock')}<strong>Empieza con el sorteo #${g.sorteo}</strong><p>Después de cada sorteo verás aquí cuántos aciertos tuvo cada jugada.</p></div>`}
+  </div>
+
+  <div class="gordo-honest">${I('info')}<p><b>Siendo honestos:</b> cualquier jugada tiene <b>1 en 749 398</b> de pegar los 5, y ningún modelo puede subir eso.
+    Con estas 3, la probabilidad de que <b>al menos una</b> tenga algún premio es <b>${pct(cob, 1)}</b> en el Lotto y <b>${pct(cobAmbas, 1)}</b> contando la Revancha.</p></div>
+
+  <button class="btn btn-block lotto-mas" data-act="lottoDetalle" aria-expanded="${T.detalle}">${I('chart')} ${T.detalle ? 'Ocultar' : 'Ver'} cómo se eligen, probabilidades y simulación</button>
+  ${T.detalle ? htmlLottoDetalle({ T, m, g, premio }) : ''}`;
+}
+
+/** Parte técnica de las sugerencias (se abre con un botón). */
+function htmlLottoDetalle({ T, m, premio }) {
+  const bt = lottoBacktest();
+  const per = lottoCache('a|lotto|2026', () => Lt.analizarLotto(T.sorteos.filter((s) => s.fecha >= '2026-01-01'), { tombola: 'lotto', previos: T.sorteos.filter((s) => s.fecha < '2026-01-01') }));
+  const conPremio = (d) => d.slice(2).reduce((a, b) => a + b, 0);
+  const pAzar = 1 - Lt.probAciertos(0) - Lt.probAciertos(1);
+  return `
   <div class="stats-grid">
     <div class="card">
       <h3>${I('spark')} Cómo se eligen</h3>
@@ -1002,14 +1140,6 @@ function renderLottoSugerencias() {
         El azar da ${pct(pAzar, 1)}. Rinde igual que el azar, que es justo lo que dice la estadística: nadie puede adivinar una tómbola justa.</p></div>
     </div>
 
-    <div class="card">
-      <h3>${I('lock')} Registro real</h3>
-      <p class="sub">Sugerencias congeladas antes del sorteo, comparadas con lo que salió.</p>
-      ${reg.length ? `<div class="rank-list">${reg.slice(0, 12).map((r) => `<div class="rank-item">
-          <span class="info"><b>#${r.s.sorteo}</b> · ${L.fmtFecha(r.s.fecha)}<br>Lotto: ${r.lotto.join(' · ')} — Revancha: ${r.revancha.join(' · ')} aciertos</span>
-          ${Math.max(...r.lotto, ...r.revancha) >= 2 ? `<span class="badge ok">${I('trophy')} Premio</span>` : `<span class="badge">${Math.max(...r.lotto, ...r.revancha)} máx.</span>`}</div>`).join('')}</div>`
-        : `<div class="empty">${I('clock')}<strong>Empieza con el sorteo #${g.sorteo}</strong><p>Después de cada sorteo verás aquí cuántos aciertos tuvo cada secuencia.</p></div>`}
-    </div>
   </div>`;
 }
 
@@ -1139,7 +1269,7 @@ function renderLottoRevisar() {
     <p class="sub">Toca 5 números del 00 al 40 o usa una sugerencia.</p>
     <div class="pick-sel">${Array.from({ length: 5 }, (_, i) => (sel[i] !== undefined ? ball(LN(sel[i]), 'md', 'gold') : ballVacia('md'))).join('')}</div>
     <div class="pick-grid">${Array.from({ length: 41 }, (_, n) => `<button class="pick${j.includes(n) ? ' on' : ''}" data-act="lottoPick" data-n="${n}" aria-pressed="${j.includes(n)}" ${!j.includes(n) && j.length >= 5 ? 'disabled' : ''}>${LN(n)}</button>`).join('')}</div>
-    <div class="pick-tools">${g.secuencias.map((q, i) => `<button class="btn btn-sm" data-act="lottoUsar" data-i="${i}">Sugerencia ${i + 1}</button>`).join('')}
+    <div class="pick-tools">${g.secuencias.map((q, i) => `<button class="btn btn-sm" data-act="lottoUsar" data-i="${i}">Jugada ${i + 1}</button>`).join('')}
       <button class="btn btn-sm btn-ghost" data-act="lottoAzar">${I('refresh')} Al azar</button>
       ${j.length ? `<button class="btn btn-sm btn-ghost" data-act="lottoLimpiar">${I('x')} Limpiar</button>` : ''}</div>
   </div>`;
@@ -1176,25 +1306,23 @@ function renderLottoRevisar() {
 function renderLottoResultados() {
   const T = state.lotto, lista = T.sorteos.slice().reverse().slice(0, T.ver);
   const reg = new Map(lottoRegistro().map((r) => [r.s.sorteo, r]));
-  const bt = lottoBacktest();
   const jug = T.jugada.length === 5 ? T.jugada : [];
   const cayo = (pr, rev) => pr && pr[rev ? 'acumuladoRevancha' : 'acumulado'] < pr[rev ? 'cincoAciertosRevancha' : 'cincoAciertos'];
   return `
   <div class="reg-tools"><p class="muted">${T.sorteos.length} sorteos desde el ${L.fmtFecha(T.sorteos[0].fecha)}${jug.length ? ' · resaltando tu jugada' : ''}</p>
     <button class="btn btn-sm btn-ghost" data-act="lottoManual">${I('edit')} Registrar a mano</button></div>
   <div class="card lr-card"><div class="lr-row lr-head"><span>Sorteo</span><span>Lotto</span><span>Revancha</span><span>Sugerencias</span></div>${lista.map((x) => {
-    const r = reg.get(x.sorteo), b = bt.porSorteo.get(x.sorteo);
-    const s = r || b;
+    const s = reg.get(x.sorteo);
     const mejor = s ? Math.max(...s.lotto, ...s.revancha) : null;
     return `<div class="lr-row">
       <div class="lr-id"><b>#${x.sorteo}</b><small>${L.fmtFecha(x.fecha)}</small></div>
       <div class="lr-nums"><span class="lr-tag">Lotto</span><div class="lh-balls">${ordenados(x.numeros).map((n) => bolaL(n, 'sm', jug.includes(n) ? 'hit' : '', LOTTO_COL)).join('')}</div>${cayo(x.premios, false) ? `<span class="lr-win" data-tip="Alguien pegó los 5: el acumulado volvió a empezar">${I('trophy')}</span>` : ''}</div>
       ${x.revancha ? `<div class="lr-nums"><span class="lr-tag">Revancha</span><div class="lh-balls">${ordenados(x.revancha).map((n) => bolaL(n, 'sm', jug.includes(n) ? 'hit' : '', REV_COL)).join('')}</div>${cayo(x.premios, true) ? `<span class="lr-win" data-tip="Alguien pegó los 5 en la Revancha">${I('trophy')}</span>` : ''}</div>` : ''}
-      <div class="lr-sug">${s ? `<span class="badge ${mejor >= 2 ? 'ok' : ''}" data-tip="${r ? 'Sugerencias congeladas antes del sorteo' : 'Simulación: lo que el modelo habría sugerido'}<br>Lotto: ${s.lotto.join(' · ')} · Revancha: ${s.revancha.join(' · ')}">${r ? I('lock') : I('spark')} ${mejor} acierto${mejor === 1 ? '' : 's'}</span>` : ''}</div>
+      <div class="lr-sug">${s ? `<span class="badge ${mejor >= 2 ? 'ok' : ''}" data-tip="Aciertos de las 3 jugadas sugeridas<br>Lotto: ${s.lotto.join(' · ')} · Revancha: ${s.revancha.join(' · ')}">${mejor} acierto${mejor === 1 ? '' : 's'}</span>` : ''}</div>
     </div>`;
   }).join('')}
   ${T.sorteos.length > T.ver ? `<button class="btn btn-ghost btn-block" data-act="lottoMas">Ver más sorteos</button>` : ''}</div>
-  <div class="legend"><span>${I('trophy')} alguien pegó los 5</span><span>${I('spark')} mejor de las 3 sugerencias (simulación)</span><span>${I('lock')} sugerencias congeladas</span>${jug.length ? '<span><i class="hit"></i> número de tu jugada</span>' : ''}</div>`;
+  <div class="legend"><span>${I('trophy')} alguien pegó los 5</span><span>Sugerencias: aciertos de la mejor de las 3 jugadas (desde el #2951)</span>${jug.length ? '<span><i class="hit"></i> número de tu jugada</span>' : ''}</div>`;
 }
 
 async function sincronizarLotto({ silencioso = false } = {}) {
@@ -1465,13 +1593,29 @@ function renderCardModelo(m = modeloPara(L.addDias(L.hoyISO(), 1))) {
 }
 
 // ================================================================ Vista: JALADERAS
+/** Elegir, crear, renombrar y eliminar jaladeras. */
+function renderGestionJal() {
+  const act = listaPorId(state.jalId);
+  return `<section class="jal-gest">
+    ${renderInterruptor()}
+    <div class="jg-acc">
+      <button class="btn btn-sm btn-primary" data-act="nuevaJal">${I('plus')} Agregar jaladera</button>
+      ${act ? `<button class="btn btn-sm" data-act="renombrarJal">${I('edit')} Renombrar «${esc(act.nombre)}»</button>` : ''}
+      ${state.listas.length > 1 ? `<button class="btn btn-sm btn-ghost danger" data-act="borrarJal">${I('trash')} Eliminar «${esc(act.nombre)}»</button>` : ''}
+    </div>
+    <p class="hint">Cada quien elige su jaladera en su teléfono o computadora: cambiarla no se la cambia a los demás.</p>
+  </section>`;
+}
+
 function renderJaladeras() {
-  const claves = Object.keys(state.jal);
-  if (!claves.length) {
+  const claves = Object.keys(state.jal).filter((n) => state.jal[n].length);
+  if (!claves.length && !state.jalLlenar) {
     return `<div class="page-head"><div><h1>Jaladeras</h1><p>La lista de números que "jala" cada número.</p></div></div>
-      <div class="empty" style="padding:36px 20px">${I('upload')}<strong>Todavía no hay lista cargada</strong>
-        <p>Sube tu archivo de Excel (.xlsx, .xls o .csv) con la jaladera de cada número.</p>
-        <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button>
+      ${renderGestionJal()}
+      <div class="empty" style="padding:36px 20px">${I('upload')}<strong>Esta jaladera todavía está vacía</strong>
+        <p>Sube tu archivo de Excel (.xlsx, .xls o .csv) con la jaladera de cada número, o llénala a mano.</p>
+        <div class="row" style="justify-content:center;gap:8px"><button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button>
+        <button class="btn" data-act="llenarJal">${I('edit')} Llenar a mano</button></div>
         ${formatosAyuda()}
       </div>`;
   }
@@ -1489,12 +1633,13 @@ function renderJaladeras() {
   }
   return `
     <div class="page-head">
-      <div><h1>Jaladeras</h1><p>${claves.length} números con lista. Toca una tarjeta para editarla.</p></div>
+      <div><h1>Jaladeras</h1><p>${state.listas.length > 1 ? `${esc(listaPorId(state.jalId).nombre)}: ` : ''}${claves.length} números con lista. Toca una tarjeta para editarla.</p></div>
       <div class="toolbar">
         <label class="search">${I('search')}<input class="input" id="jalBuscar" inputmode="numeric" maxlength="2" placeholder="Buscar número" value="${esc(state.jalBuscar)}" autocomplete="off"></label>
-        <button class="btn btn-primary" data-act="importar">${I('upload')} Importar Excel</button>
+        <button class="btn" data-act="importar">${I('upload')} Importar Excel</button>
       </div>
     </div>
+    ${renderGestionJal()}
     ${qRaw ? `<p class="muted" style="margin:-6px 0 14px">Mostrando el ${esc(q || qRaw)} y las listas donde aparece (${cards.length}).</p>` : ''}
     <div class="jgrid">${cards.join('') || '<div class="empty">Sin coincidencias.</div>'}</div>`;
 }
@@ -1548,7 +1693,7 @@ function renderAjustes() {
           <div class="info-list">
             <span>Almacenamiento: <b>${store.modo === 'supabase' ? 'En la nube, compartido y en vivo' : 'Local (solo este navegador)'}</b></span>
             <span>Resultados guardados: <b>${state.resultados.length}</b></span>
-            <span>Números con jaladera: <b>${Object.keys(state.jal).length}</b> de 100</span>
+            <span>Jaladeras: <b>${state.listas.map((l) => esc(l.nombre)).join(' · ')}</b></span>
           </div>
           <div class="row" style="margin-top:14px"><button class="btn" data-act="importar">${I('upload')} Importar Excel de jaladeras</button></div>
         </div>
@@ -1791,9 +1936,9 @@ function modalSorteo(s) {
 }
 
 function modalJaladera(n) {
-  const lista = state.jal[n] || [];
+  const lista = state.jal[n] || [], idLista = state.jalId;
   const m = modal(`<form class="modal-form">
-    <div class="row" style="gap:12px">${ball(n, 'md', 'gold')}<div><h3 style="margin:0">Jaladera del ${n}</h3><p class="muted">${lista.length} números</p></div></div>
+    <div class="row" style="gap:12px">${ball(n, 'md', 'gold')}<div><h3 style="margin:0">Jaladera del ${n}</h3><p class="muted">${esc(listaPorId(idLista)?.nombre ?? '')} · ${lista.length} números</p></div></div>
     <label class="field">Números (separados por espacio, coma o guion)
       <textarea class="input" id="jTxt" rows="5">${lista.join(' ')}</textarea></label>
     <p class="form-error" id="jErr"></p>
@@ -1806,20 +1951,98 @@ function modalJaladera(n) {
     if (malos.length) { $('#jErr', m.el).textContent = `No son números válidos (00-99): ${malos.slice(0, 5).join(', ')}`; return; }
     const nueva = [...new Set(partes.map(L.normNum))];
     try {
-      const r = await conPin((pin) => store.guardarJaladera(pin, n, nueva));
+      const r = await conPin((pin) => store.guardarNumeroLista(pin, idLista, n, nueva));
       if (r === CANCEL) return;
       m.cerrar(); toast(`Jaladera del ${n} guardada`, 'ok'); await recargar();
     } catch (ex) { $('#jErr', m.el).textContent = ex.message; }
   });
 }
 
+/** Primer nombre libre: "Jaladera 3", "Jaladera 4"… */
+function nombreLibre() {
+  let i = state.listas.length + 1;
+  while (state.listas.some((l) => l.nombre === `Jaladera ${i}`)) i++;
+  return `Jaladera ${i}`;
+}
+const errorNombre = (nombre, id = null) => (!nombre ? 'Ponle un nombre.'
+  : state.listas.some((l) => l.id !== id && l.nombre.toLowerCase() === nombre.toLowerCase()) ? 'Ya hay una jaladera con ese nombre.' : '');
+/** Deja en uso una jaladera recién guardada y recarga. */
+async function estrenarJaladera(id) {
+  state.jalId = id; pref.set('jaladera', String(id)); state.jalBuscar = '';
+  await recargar();
+}
+
+/** Lee una tabla pegada: una línea por número, primero el número y luego su jaladera. */
+function leerTexto(txt) {
+  const datos = {};
+  const lineas = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const [i, l] of lineas.entries()) {
+    const partes = l.split(/[^\d]+/).filter(Boolean);
+    if (/[a-záéíóúñ]/i.test(l) || partes.length < 2 || partes.some((p) => !L.normNum(p))) throw new Error(`Revisa la línea ${i + 1}: «${l.slice(0, 40)}». Va el número y después su jaladera, del 00 al 99.`);
+    const [n, ...lista] = partes.map(L.normNum);
+    if (datos[n]) throw new Error(`El ${n} está dos veces (línea ${i + 1}).`);
+    datos[n] = [...new Set(lista)];
+  }
+  return datos;
+}
+
+function modalNuevaJaladera() {
+  const m = modal(`<form class="modal-form">
+    <h3>Agregar jaladera</h3>
+    <p class="muted">Se guarda aparte de las que ya hay y la app calcula de una vez los aciertos que habría tenido.</p>
+    <label class="field">Nombre<input class="input" id="nNom" maxlength="30" required value="${esc(nombreLibre())}"></label>
+    <label class="field">Pega la tabla, una línea por número (opcional)
+      <textarea class="input" id="nTxt" rows="6" placeholder="00: 55 05 50&#10;01: 56 06 51&#10;02: 57 07 52"></textarea></label>
+    <p class="muted" style="font-size:13px">Si la dejas vacía, después la llenas a mano o desde Excel.</p>
+    <p class="form-error" id="nErr"></p>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" id="nXls">${I('upload')} Usar un Excel</button><button class="btn btn-primary" id="nOk">Guardar</button></div>
+  </form>`);
+  const err = $('#nErr', m.el);
+  $('#nXls', m.el).addEventListener('click', () => { const nombre = $('#nNom', m.el).value.trim(); m.cerrar(); ACCIONES.importar(); state.destinoImportar = { nueva: true, nombre }; });
+  $('form', m.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nombre = $('#nNom', m.el).value.trim();
+    let datos;
+    try { datos = leerTexto($('#nTxt', m.el).value); } catch (ex) { err.textContent = ex.message; return; }
+    err.textContent = errorNombre(nombre);
+    if (err.textContent) return;
+    $('#nOk', m.el).disabled = true;
+    try {
+      const id = await conPin((pin) => store.guardarLista(pin, { nombre, datos }));
+      if (id === CANCEL) { $('#nOk', m.el).disabled = false; return; }
+      m.cerrar(); toast(`«${nombre}» agregada`, 'ok'); await estrenarJaladera(id);
+    } catch (ex) { err.textContent = ex.message; $('#nOk', m.el).disabled = false; }
+  });
+}
+
+function modalRenombrar() {
+  const l = listaPorId(state.jalId);
+  const m = modal(`<form class="modal-form"><h3>Renombrar jaladera</h3>
+    <label class="field">Nombre<input class="input" id="nNom" maxlength="30" required value="${esc(l.nombre)}"></label>
+    <p class="form-error" id="nErr"></p>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary">Guardar</button></div></form>`);
+  $('form', m.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nombre = $('#nNom', m.el).value.trim(), err = $('#nErr', m.el);
+    err.textContent = errorNombre(nombre, l.id);
+    if (err.textContent) return;
+    try {
+      if ((await conPin((pin) => store.guardarLista(pin, { id: l.id, nombre }))) === CANCEL) return;
+      m.cerrar(); toast('Nombre cambiado', 'ok'); await recargar();
+    } catch (ex) { err.textContent = ex.message; }
+  });
+}
+
 async function importarArchivo(file) {
+  const destino = state.destinoImportar; state.destinoImportar = null;
   let info;
   try {
     toast('Leyendo archivo…');
     info = await leerArchivoJaladeras(file);
   } catch (e) { toast(e.message, 'error'); return; }
-  const actuales = Object.keys(state.jal).length;
+  const act = listaPorId(state.jalId);
+  const vacia = act && !Object.values(act.datos).some((x) => x.length);
+  const enNueva = destino?.nueva || !act || !vacia; // por defecto no se pisa nada
   const m = modal(`<div class="modal-form">
     <div class="modal-icon">${I('upload')}</div>
     <h3>Revisar importación</h3>
@@ -1833,16 +2056,24 @@ async function importarArchivo(file) {
     ${info.faltan.length ? `<p class="warn">${I('alert')} Faltan ${info.faltan.length}: ${info.faltan.slice(0, 24).join(', ')}${info.faltan.length > 24 ? '…' : ''}</p>` : ''}
     <div class="preview">${info.claves.slice(0, 12).map((k) => `<div class="preview-row">${ball(k, 'sm', 'gold')}<div class="chips chips-sm">${info.datos[k].map((x) => `<span class="chip">${x}</span>`).join('')}</div></div>`).join('')}
       ${info.claves.length > 12 ? `<p class="muted" style="text-align:center;font-size:13px">y ${info.claves.length - 12} más…</p>` : ''}</div>
-    ${actuales ? `<p class="muted" style="font-size:13px">Esto reemplaza la lista actual (${actuales} números).</p>` : ''}
+    <label class="field">Guardar en<select class="input" id="iDest">
+      <option value="" ${enNueva ? 'selected' : ''}>Una jaladera nueva</option>
+      ${state.listas.map((l) => `<option value="${l.id}" ${!enNueva && l.id === act.id ? 'selected' : ''}>Reemplazar «${esc(l.nombre)}» (${Object.keys(l.datos).length} números)</option>`).join('')}</select></label>
+    <label class="field" id="iNomBox" ${enNueva ? '' : 'hidden'}>Nombre<input class="input" id="iNom" maxlength="30" value="${esc(destino?.nombre || nombreLibre())}"></label>
     <p class="form-error" id="iErr"></p>
     <div class="modal-actions"><button class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" id="iOk">Importar ${info.total} números</button></div>
   </div>`, { wide: true });
+  $('#iDest', m.el).addEventListener('change', (e) => { $('#iNomBox', m.el).hidden = !!e.target.value; });
   $('#iOk', m.el).addEventListener('click', async () => {
+    const id = Number($('#iDest', m.el).value) || null;
+    const nombre = id ? undefined : $('#iNom', m.el).value.trim();
+    $('#iErr', m.el).textContent = id ? '' : errorNombre(nombre);
+    if ($('#iErr', m.el).textContent) return;
     $('#iOk', m.el).disabled = true;
     try {
-      const r = await conPin((pin) => store.importarJaladeras(pin, info.datos));
+      const r = await conPin((pin) => store.guardarLista(pin, { id, nombre, datos: info.datos }));
       if (r === CANCEL) { $('#iOk', m.el).disabled = false; return; }
-      m.cerrar(); toast(`¡Listo! ${info.total} jaladeras importadas`, 'ok'); await recargar();
+      m.cerrar(); toast(`¡Listo! ${info.total} números importados`, 'ok'); await estrenarJaladera(r);
     } catch (ex) { $('#iErr', m.el).textContent = ex.message; $('#iOk', m.el).disabled = false; }
   });
 }
@@ -1935,7 +2166,21 @@ const ACCIONES = {
   },
   rango: (b) => { state.statsRango = +b.dataset.v; render(); },
   verJal: (b) => { state.jalBuscar = b.dataset.n; irVista('jaladeras'); },
-  importar: () => { const f = $('#fileIn'); f.value = ''; f.click(); },
+  importar: () => { state.destinoImportar = null; const f = $('#fileIn'); f.value = ''; f.click(); },
+  usarJal: (b) => {
+    const id = Number(b.dataset.id);
+    if (id === state.jalId) return;
+    ponerJaladera(id); pref.set('jaladera', String(state.jalId)); state.hl = null; state.jalLlenar = false; render();
+  },
+  nuevaJal: () => modalNuevaJaladera(),
+  renombrarJal: () => modalRenombrar(),
+  llenarJal: () => { state.jalLlenar = true; render(); },
+  borrarJal: async () => {
+    const l = listaPorId(state.jalId);
+    if (!(await confirmar({ titulo: `¿Eliminar «${esc(l.nombre)}»?`, texto: `Se borra para todo el grupo, con sus <b>${Object.keys(l.datos).length}</b> números. No se puede deshacer.` }))) return;
+    try { if ((await conPin((pin) => store.borrarLista(pin, l.id))) !== CANCEL) { pref.del('jaladera'); toast(`«${l.nombre}» eliminada`, 'ok'); await recargar(); } }
+    catch (e) { toast(e.message, 'error'); }
+  },
   editJal: (b) => modalJaladera(b.dataset.n),
   nuevoSorteo: () => modalSorteo(null),
   editarSorteo: (b) => modalSorteo(sorteoPorId(b.dataset.id)),
@@ -1972,6 +2217,8 @@ const ACCIONES = {
   lottoTombola: (b) => { state.lotto.tombola = b.dataset.v; render(); },
   lottoPeriodo: (b) => { state.lotto.periodo = b.dataset.v; render(); },
   lottoMas: () => { state.lotto.ver += 30; render(); },
+  lottoDetalle: () => { state.lotto.detalle = !state.lotto.detalle; render(); },
+  lottoMasReg: () => { state.lotto.verReg += 5; render(); },
   lottoSync: () => sincronizarLotto(),
   lottoManual: () => modalLotto(),
   lottoUsar: (b) => {

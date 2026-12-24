@@ -1,6 +1,6 @@
 // Capa de datos: Supabase (compartido) o localStorage (modo local / demo).
-import { CONFIG } from './config.js?v=20261216b';
-import { normHora } from './logic.js?v=20261216b';
+import { CONFIG } from './config.js?v=20261223a';
+import { normHora } from './logic.js?v=20261223a';
 
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
 
@@ -55,7 +55,7 @@ class SupaStore {
   async cargarTodo() {
     const [s, j] = await Promise.all([
       this.sb.from('sorteos').select('*').order('hora'),
-      this.sb.from('jaladeras').select('numero,lista'),
+      this.sb.from('jaladera_listas').select('id,nombre,datos').order('id'),
     ]);
     if (s.error) throw this._err(s.error);
     if (j.error) throw this._err(j.error);
@@ -68,9 +68,7 @@ class SupaStore {
       resultados.push(...data);
       if (data.length < paso) break;
     }
-    const jal = {};
-    for (const r of j.data) jal[r.numero] = r.lista || [];
-    return { sorteos: s.data.map(normSorteo), resultados, jal };
+    return { sorteos: s.data.map(normSorteo), resultados, listas: j.data };
   }
 
   tienePin() { return this._rpc('tiene_pin'); }
@@ -87,8 +85,14 @@ class SupaStore {
     });
   }
   borrarSorteo(pin, id) { return this._rpc('borrar_sorteo', { p_pin: pin, p_id: id }); }
-  importarJaladeras(pin, datos) { return this._rpc('importar_jaladeras', { p_pin: pin, p_datos: datos }); }
-  guardarJaladera(pin, numero, lista) { return this._rpc('guardar_jaladera', { p_pin: pin, p_numero: numero, p_lista: lista }); }
+  /** Crea (id null) o cambia una jaladera; lo que venga undefined no se toca. Devuelve su id. */
+  guardarLista(pin, { id, nombre, datos }) {
+    return this._rpc('guardar_jaladera_lista', { p_pin: pin, p_id: id ?? null, p_nombre: nombre ?? null, p_datos: datos ?? null });
+  }
+  guardarNumeroLista(pin, id, numero, lista) {
+    return this._rpc('guardar_jaladera_numero', { p_pin: pin, p_id: id, p_numero: numero, p_lista: lista });
+  }
+  borrarLista(pin, id) { return this._rpc('borrar_jaladera_lista', { p_pin: pin, p_id: id }); }
 
   /** Última revisión automática de resultados (o null). */
   async ultimaSync() {
@@ -197,7 +201,7 @@ class SupaStore {
     let t;
     const aviso = () => { clearTimeout(t); t = setTimeout(cb, 250); };
     const ch = this.sb.channel('cambios');
-    for (const table of ['resultados', 'sorteos', 'jaladeras', 'region_resultados', 'lotto_resultados', 'lotto_sugerencias']) {
+    for (const table of ['resultados', 'sorteos', 'jaladera_listas', 'region_resultados', 'lotto_resultados', 'lotto_sugerencias']) {
       ch.on('postgres_changes', { event: '*', schema: 'public', table }, aviso);
     }
     ch.subscribe();
@@ -216,8 +220,9 @@ class LocalStore {
       pin: null,
       sorteos: SORTEOS_INICIALES.map((s) => ({ id: uid(), nombre: '', activo: true, ...s })),
       resultados: [],
-      jal: {},
     };
+    // Antes había una sola jaladera (jal): pasa a ser la primera de la lista
+    if (!this.d.listas) { this.d.listas = [{ id: 1, nombre: 'Jaladera 1', datos: this.d.jal || {} }]; delete this.d.jal; }
   }
   _save() { try { localStorage.setItem(LS_KEY, JSON.stringify(this.d)); } catch { /* ignorar */ } }
   _pin(pin) {
@@ -225,7 +230,7 @@ class LocalStore {
     if (pin !== this.d.pin) throw new PinError();
   }
   async cargarTodo() {
-    return structuredClone({ sorteos: this.d.sorteos.map(normSorteo), resultados: this.d.resultados, jal: this.d.jal });
+    return structuredClone({ sorteos: this.d.sorteos.map(normSorteo), resultados: this.d.resultados, listas: this.d.listas });
   }
   async tienePin() { return !!this.d.pin; }
   async verificarPin(pin) { return !!this.d.pin && pin === this.d.pin; }
@@ -256,8 +261,20 @@ class LocalStore {
     this.d.resultados = this.d.resultados.filter((r) => r.sorteo_id !== id);
     this._save();
   }
-  async importarJaladeras(pin, datos) { this._pin(pin); this.d.jal = datos; this._save(); return Object.keys(datos).length; }
-  async guardarJaladera(pin, numero, lista) { this._pin(pin); this.d.jal[numero] = lista; this._save(); }
+  async guardarLista(pin, { id, nombre, datos }) {
+    this._pin(pin);
+    let x = this.d.listas.find((l) => l.id === id);
+    if (!x) { x = { id: Math.max(0, ...this.d.listas.map((l) => l.id)) + 1, nombre: '', datos: {} }; this.d.listas.push(x); }
+    if (nombre) x.nombre = nombre;
+    if (datos) x.datos = datos;
+    this._save(); return x.id;
+  }
+  async guardarNumeroLista(pin, id, numero, lista) { this._pin(pin); this.d.listas.find((l) => l.id === id).datos[numero] = lista; this._save(); }
+  async borrarLista(pin, id) {
+    this._pin(pin);
+    if (this.d.listas.length < 2) throw new Error('Tiene que quedar al menos una jaladera');
+    this.d.listas = this.d.listas.filter((l) => l.id !== id); this._save();
+  }
   async ultimaSync() { return null; }
   async sincronizar() { throw new Error('La carga automática solo funciona en modo nube'); }
   async cargarGordo() { throw new Error('El Gordo Navideño solo está disponible en modo nube'); }

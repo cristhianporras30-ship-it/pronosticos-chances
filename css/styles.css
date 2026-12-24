@@ -1031,3 +1031,79 @@ input[type=color] { width: 36px; height: 32px; padding: 0; border: 0; background
   .lotto-bar .seg button { gap: 4px; padding: 8px 2px; font-size: 12px; }
   .lotto-bar .seg button .ico { display: none; }
 }
+
+/* ---------------------------------------------------------------- Varias jaladeras */
+.jal-switch { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 12px 10px 16px; margin-bottom: 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); }
+.js-tit { display: grid; line-height: 1.3; }
+.js-tit b { font-size: 14px; }
+.js-tit small { font-size: 12px; color: var(--muted); }
+.js-ops { display: flex; gap: 8px; flex: 1; flex-wrap: wrap; justify-content: flex-end; }
+.js-op { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 7px 16px 7px 12px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); text-align: left; transition: background .15s, border-color .15s; }
+.js-op:hover { background: var(--surface-3); }
+.js-op.on { border-color: var(--gold); background: color-mix(in oklab, var(--gold) 14%, var(--surface-2)); }
+.js-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--muted); }
+.js-op.on .js-dot { border: 5px solid var(--gold); }
+.js-txt { display: grid; line-height: 1.25; }
+.js-txt b { font-size: 14px; }
+.js-txt small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.jal-gest { margin-bottom: 16px; }
+.jal-gest .jal-switch { margin-bottom: 10px; }
+.jg-acc { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+
+.comp-card { margin-bottom: 16px; }
+.comp-filas { display: grid; gap: 8px; margin-bottom: 12px; }
+.comp-fila { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); text-align: left; }
+.comp-fila:hover { border-color: var(--border-strong); }
+.comp-fila.on { border-color: var(--gold); }
+.cf-nom { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; }
+.cf-num { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cf-num strong { font-size: 20px; color: var(--text); }
+.cf-num b { color: var(--text); }
+.cf-bar { grid-column: 1 / -1; position: relative; height: 10px; border-radius: 4px; background: rgba(255,255,255,.06); }
+.cf-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 0 4px 4px 0; background: var(--gold); }
+.cf-bar em { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed rgba(255,255,255,.8); }
+.comp-fila small { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
+.comp-fila small b.up, .pj small b.up, .rl-ac b.up { color: var(--green); }
+.comp-fila small b.down { color: var(--red); }
+
+.por-jal { padding: 20px 24px 22px; border-top: 1px solid var(--border); }
+.pj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.pj { display: grid; gap: 10px; align-content: start; padding: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); text-align: left; }
+.pj:hover { border-color: var(--border-strong); }
+.pj.on { border-color: var(--gold); }
+.pj-nom { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.pj-nums { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pj small { color: var(--muted); font-size: 12.5px; }
+.pj-com { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 12px; font-size: 13.5px; color: var(--muted); }
+.pj-com b { color: var(--text); margin-right: 2px; }
+
+/* Lotto: explicación y jugadas anteriores */
+.lotto-faq { margin-bottom: 14px; }
+.lotto-faq ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 8px; color: var(--muted); font-size: 14px; }
+.lotto-faq li b { color: var(--text); }
+.reg-lista { display: grid; gap: 10px; }
+.rl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px 24px; padding: 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); }
+.rl-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rl-head .badge { margin-left: auto; }
+.rl-salio, .rl-jug { display: grid; gap: 8px; align-content: start; }
+.rl-res, .rl-fila { display: flex; align-items: center; gap: 10px; }
+.rl-fila .sug-n { flex: none; width: 22px; height: 22px; font-size: 12px; }
+.rl-ac { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rl-ac b { color: var(--text); }
+.ball.apagada { filter: grayscale(1); opacity: .5; }
+.legend i.aro { background: transparent; border: 3px solid var(--c); border-radius: 50%; }
+.lotto-mas { margin-bottom: 14px; }
+
+@media (max-width: 760px) {
+  .jal-switch { padding: 12px; gap: 10px; }
+  .js-tit { width: 100%; display: flex; justify-content: space-between; align-items: baseline; }
+  .js-ops { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); width: 100%; }
+  .js-op { padding: 7px 10px; gap: 8px; }
+  .comp-fila { grid-template-columns: 1fr; }
+  .por-jal { padding: 16px; }
+  .rl { grid-template-columns: 1fr; padding: 12px; }
+  .rl-fila { flex-wrap: wrap; gap: 6px 10px; }
+  .rl-ac { width: 100%; padding-left: 32px; }
+}
+
+.field[hidden] { display: none; }

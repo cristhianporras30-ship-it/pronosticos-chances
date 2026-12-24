@@ -20,6 +20,15 @@ App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o 
 - La tabla completa de efectos está en **Estadísticas → Lo que dicen los datos del grupo**.
 - Cuando se registra el resultado, la app marca si el número estaba en la lista (✓ Acierto).
 
+## Varias jaladeras
+
+- Se pueden tener varias jaladeras (hasta 12) y cambiar de una a otra con el interruptor **Jaladera en uso** (Hoy, Región, Historial, Estadísticas y Jaladeras). La elección se guarda en cada equipo; no se la cambia a los demás.
+- Al cambiar se recalcula todo con los sorteos anteriores: pronóstico, aciertos, historial y modelo.
+- **Estadísticas → ¿Cuál jaladera conviene más?** compara todas con los mismos sorteos: aciertos, efectividad y lo que daría el azar con esa cantidad de números. "Va mejor" es la que más supera al azar; solo se da por segura si la prueba pareada da p < 0,05 (con corrección si hay 3 o más).
+- **Hoy → Este sorteo con cada jaladera** muestra el número de cada una y los que coinciden en todas.
+- En **Jaladeras** se agregan (pegando la tabla, a mano o con Excel), se renombran y se eliminan. Pide el PIN.
+- Datos: tabla `jaladera_listas` (una fila por jaladera, `datos` = `{"00": ["55","05"], …}`). La tabla vieja `jaladeras` queda solo como respaldo.
+
 ## Uso diario
 
 1. Abre el enlace, pestaña **Hoy**.
@@ -47,6 +56,8 @@ Piezas: Edge Function `supabase/functions/sync-resultados` (lectores en `parsers
 Si alguna página cambia su diseño, la revisión dejará de encontrar números (se verá en Ajustes) y basta con ajustar su lector en `parsers.js`.
 
 ## 🎁 Gordo Navideño
+
+> **Pestaña desactivada desde el 23 dic 2026** (el sorteo ya pasó). Los datos y el código siguen; para volver a mostrarla, ver `GORDO_ACTIVO` en `js/app.js`.
 
 Pestaña **Gordo**: predicción estadística del premio mayor del Gordo Navideño de la JPS (este año: domingo 20 de diciembre, 7:30 p. m.).
 
@@ -101,7 +112,7 @@ Pestaña **Jaladeras → Importar Excel** (.xlsx, .xls o .csv). Se detecta el fo
 
 Si el archivo tiene **varias hojas** con jaladeras (por ejemplo una por sorteo o por país), se **juntan en una sola lista por número**: primero los números que se repiten en más hojas y luego por su posición. Solo se juntan hojas con 50 o más números.
 
-Antes de importar se muestra una vista previa. Importar **reemplaza** la lista completa. Cada jaladera también se puede editar a mano tocando su tarjeta.
+Antes de importar se muestra una vista previa y se elige si se guarda como **jaladera nueva** o si **reemplaza** una que ya existe. También se puede editar a mano tocando la tarjeta de cada número.
 
 ## Estructura
 

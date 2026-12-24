@@ -540,3 +540,89 @@ select cron.schedule(
      ); $$
 );
 -- El historial 2025-2026 se cargó aparte (API de la JPS comparada sorteo por sorteo con Lotería y Pirámides).
+
+-- ============ Varias jaladeras ============
+create or replace function privado.jaladera_valida(p_datos jsonb)
+returns boolean language sql immutable set search_path = '' as $$
+  select jsonb_typeof(p_datos) = 'object' and not exists (
+    select 1 from jsonb_each(case when jsonb_typeof(p_datos) = 'object' then p_datos else '{}'::jsonb end) e
+    where e.key !~ '^[0-9]{2}$' or jsonb_typeof(e.value) <> 'array'
+      or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(e.value) = 'array' then e.value else '[]'::jsonb end) x
+                 where jsonb_typeof(x) <> 'string' or (x #>> '{}') !~ '^[0-9]{2}$')
+  );
+$$;
+
+create table if not exists public.jaladera_listas (
+  id         int generated always as identity primary key,
+  nombre     text not null check (length(trim(nombre)) between 1 and 30),
+  datos      jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.jaladera_listas enable row level security;
+create policy "lectura publica jaladera_listas" on public.jaladera_listas for select to anon, authenticated using (true);
+
+create or replace function public.guardar_jaladera_lista(p_pin text, p_id int, p_nombre text, p_datos jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r public.jaladera_listas; e text := privado.revisar_pin(p_pin); n text := trim(coalesce(p_nombre, ''));
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  if p_datos is not null and not privado.jaladera_valida(p_datos) then
+    return jsonb_build_object('error', 'La jaladera solo puede tener números del 00 al 99');
+  end if;
+  if (p_id is null or p_nombre is not null) and length(n) not between 1 and 30 then
+    return jsonb_build_object('error', 'El nombre debe tener entre 1 y 30 letras');
+  end if;
+  if p_id is null then
+    if (select count(*) from public.jaladera_listas) >= 12 then
+      return jsonb_build_object('error', 'Ya hay 12 jaladeras; elimina una para agregar otra');
+    end if;
+    insert into public.jaladera_listas (nombre, datos) values (n, coalesce(p_datos, '{}'::jsonb)) returning * into r;
+  else
+    update public.jaladera_listas
+      set nombre = case when p_nombre is null then nombre else n end, datos = coalesce(p_datos, datos), updated_at = now()
+      where id = p_id returning * into r;
+    if not found then return jsonb_build_object('error', 'Esa jaladera ya no existe'); end if;
+  end if;
+  return jsonb_build_object('ok', true, 'data', r.id);
+end;
+$$;
+
+create or replace function public.guardar_jaladera_numero(p_pin text, p_id int, p_numero text, p_lista text[])
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin); d jsonb := jsonb_build_object(p_numero, to_jsonb(coalesce(p_lista, '{}'::text[])));
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  if not privado.jaladera_valida(d) then
+    return jsonb_build_object('error', 'La jaladera solo puede tener números del 00 al 99');
+  end if;
+  update public.jaladera_listas set datos = datos || d, updated_at = now() where id = p_id;
+  if not found then return jsonb_build_object('error', 'Esa jaladera ya no existe'); end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.borrar_jaladera_lista(p_pin text, p_id int)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  if (select count(*) from public.jaladera_listas) <= 1 then
+    return jsonb_build_object('error', 'Tiene que quedar al menos una jaladera');
+  end if;
+  delete from public.jaladera_listas where id = p_id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+revoke execute on function privado.jaladera_valida(jsonb) from public, anon, authenticated;
+revoke execute on function public.guardar_jaladera_lista(text, int, text, jsonb),
+  public.guardar_jaladera_numero(text, int, text, text[]), public.borrar_jaladera_lista(text, int) from public;
+grant execute on function public.guardar_jaladera_lista(text, int, text, jsonb),
+  public.guardar_jaladera_numero(text, int, text, text[]), public.borrar_jaladera_lista(text, int) to anon, authenticated;
+
+alter publication supabase_realtime add table public.jaladera_listas;
+
+-- La jaladera de siempre pasa a ser la primera
+insert into public.jaladera_listas (nombre, datos)
+select 'Jaladera 1', coalesce(jsonb_object_agg(numero, to_jsonb(lista)), '{}'::jsonb) from public.jaladeras;

@@ -4,7 +4,7 @@
 //                   | 43 | 12-34-56 |              (o la lista en una sola celda, separada por - , ; espacios)
 //                   | 43 | 12 |  + | 43 | 34 | ... (formato largo: una fila por par número→jalado)
 //  B) Por columnas: encabezados 00..99 en una fila y la lista de cada número hacia abajo.
-import { pad2 } from './logic.js?v=20261216b';
+import { pad2 } from './logic.js?v=20261223a';
 
 const FUENTES_XLSX = [
   'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs',
@@ -98,7 +98,7 @@ export function unirJaladeras(conjuntos) {
 
 export async function leerArchivoJaladeras(file) {
   const XLSX = await cargarXLSX();
-  const wb = XLSX.read(await file.arrayBuffer());
+  const wb = XLSX.read(await file.arrayBuffer(), { raw: true }) /* raw: que un CSV no lea "01 07" como fecha */;
   const hojas = [];
   for (const hoja of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[hoja], { header: 1, raw: true, defval: null, blankrows: false });

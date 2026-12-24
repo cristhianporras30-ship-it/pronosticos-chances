@@ -1,4 +1,4 @@
-import { pChi2 } from './gordo.js?v=20261216b';
+import { pChi2 } from './gordo.js?v=20261223a';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -148,6 +148,33 @@ export function evaluarTodo(sorteos, resultados, resIdx, jal) {
     ev.set(r.id, { acierto: !!c, count: c ? c.count : 0, cand: c || null, total: p.ranking.length });
   }
   return ev;
+}
+
+/**
+ * Resumen de aciertos de una jaladera sobre una lista de evaluaciones ({acierto, total}).
+ * `esp` = aciertos que daría el azar con listas de ese mismo tamaño (cada número vale 1/100).
+ */
+export function resumirAciertos(evs) {
+  const n = evs.length;
+  const a = evs.filter((e) => e.acierto).length;
+  const esp = evs.reduce((s, e) => s + e.total / 100, 0);
+  return { n, a, esp, pct: n ? a / n : 0, azar: n ? esp / n : 0, prom: n ? (esp * 100) / n : 0, razon: esp ? a / esp : 0 };
+}
+
+/**
+ * ¿Una jaladera es mejor que otra, o es suerte? Prueba pareada sobre los mismos sorteos:
+ * en cada uno se compara (acierto − lo que daría el azar) de las dos, así una lista más larga no gana por ser larga.
+ */
+export function compararPareado(ids, evA, evB) {
+  let suma = 0, var_ = 0, n = 0;
+  for (const id of ids) {
+    const x = evA.get(id), y = evB.get(id);
+    if (!x || !y) continue;
+    const d = (x.acierto - x.total / 100) - (y.acierto - y.total / 100);
+    suma += d; var_ += d * d; n++;
+  }
+  const z = var_ > 0 ? suma / Math.sqrt(var_) : 0;
+  return { n, z, p: pChi2(z * z, 1) };
 }
 
 // ============ Modelo estadístico del grupo ============
