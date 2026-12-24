@@ -1,8 +1,8 @@
-import { crearStore, PinError } from './store.js?v=20261223c';
-import * as L from './logic.js?v=20261223c';
-import { leerArchivoJaladeras } from './excel.js?v=20261223c';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223c';
-import * as Lt from './lotto.js?v=20261223c';
+import { crearStore, PinError } from './store.js?v=20261223d';
+import * as L from './logic.js?v=20261223d';
+import { leerArchivoJaladeras } from './excel.js?v=20261223d';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223d';
+import * as Lt from './lotto.js?v=20261223d';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -125,6 +125,8 @@ function ponerJaladera(id) {
   state.jal = l?.datos ?? {};
   state.ev = state.evs.get(state.jalId) ?? new Map();
 }
+/** "la jaladera Quirós", o "la Jaladera 3" si todavía no tiene alias. */
+const laJal = (l) => (/^jaladera\b/i.test(l.nombre) ? `la ${l.nombre}` : `la jaladera ${l.nombre}`);
 const listaPorId = (id) => state.listas.find((l) => l.id === id);
 const activos = () => state.sorteos.filter((s) => s.activo).sort((a, b) => a.hora.localeCompare(b.hora));
 /** Contexto de datos de la cadena principal (CR/Nica); la región usa ctxRegion(). */
@@ -229,7 +231,7 @@ function renderComparacion(ctx, desde, periodo) {
         <small>~${Math.round(x.prom)} números por sorteo · el azar daría ${Math.round(x.esp)} aciertos (<b class="${dif > 0.5 ? 'up' : dif < -0.5 ? 'down' : ''}">${signo(dif)}</b>)</small>
       </button>`;
     }).join('')}</div>
-    <div class="veredicto ${clara ? 'ok' : 'warn'}">${I(clara ? 'check' : 'info')}<p><b>${clara ? `Conviene la ${esc(mejor.l.nombre)}.` : `Por ahora va mejor la ${esc(mejor.l.nombre)}, pero no es seguro.`}</b>
+    <div class="veredicto ${clara ? 'ok' : 'warn'}">${I(clara ? 'check' : 'info')}<p><b>${clara ? `Conviene ${esc(laJal(mejor.l))}.` : `Por ahora va mejor ${esc(laJal(mejor.l))}, pero no es seguro.`}</b>
       ${clara ? 'La ventaja es más grande de lo que explica la suerte.' : `Una diferencia así puede salir por pura suerte (p = ${prueba.p.toFixed(2).replace('.', ',')}; haría falta menos de ${(0.05 / (con.length - 1)).toFixed(con.length > 2 ? 3 : 2).replace('.', ',')}). Con más sorteos se va a ver mejor.`}</p></div>
   </div>`;
 }
@@ -610,7 +612,7 @@ function renderStats() {
   const recientes = [...aciertos].sort((a, b) => b.r.fecha.localeCompare(a.r.fecha) || b.r.created_at?.localeCompare(a.r.created_at || '') || 0).slice(0, 6);
 
   return `
-    <div class="page-head"><div><h1>Estadísticas</h1><p>Cómo le ha ido a la ${state.listas.length > 1 ? esc(listaPorId(state.jalId).nombre) : 'jaladera'} ${rango ? `en los últimos ${rango} días` : 'desde el inicio'}.</p></div>${seg}</div>
+    <div class="page-head"><div><h1>Estadísticas</h1><p>Cómo le ha ido a ${state.listas.length > 1 ? esc(laJal(listaPorId(state.jalId))) : 'la jaladera'} ${rango ? `en los últimos ${rango} días` : 'desde el inicio'}.</p></div>${seg}</div>
     ${renderInterruptor(CTX_MAIN, desde, rango ? `en ${rango} días` : 'en todo el historial')}
     ${renderComparacion(CTX_MAIN, desde, rango ? `en los últimos ${rango} días` : 'desde el inicio')}
     <div class="kpis">
@@ -1628,7 +1630,7 @@ function renderGestionJal() {
     ${renderInterruptor()}
     <div class="jg-acc">
       <button class="btn btn-sm btn-primary" data-act="nuevaJal">${I('plus')} Agregar jaladera</button>
-      ${act ? `<button class="btn btn-sm" data-act="renombrarJal">${I('edit')} Renombrar «${esc(act.nombre)}»</button>` : ''}
+      ${act ? `<button class="btn btn-sm" data-act="renombrarJal">${I('edit')} Cambiar alias de «${esc(act.nombre)}»</button>` : ''}
       ${state.listas.length > 1 ? `<button class="btn btn-sm btn-ghost danger" data-act="borrarJal">${I('trash')} Eliminar «${esc(act.nombre)}»</button>` : ''}
     </div>
     <p class="hint">Cada quien elige su jaladera en su teléfono o computadora: cambiarla no se la cambia a los demás.</p>
@@ -1992,8 +1994,11 @@ function nombreLibre() {
   while (state.listas.some((l) => l.nombre === `Jaladera ${i}`)) i++;
   return `Jaladera ${i}`;
 }
-const errorNombre = (nombre, id = null) => (!nombre ? 'Ponle un nombre.'
-  : state.listas.some((l) => l.id !== id && l.nombre.toLowerCase() === nombre.toLowerCase()) ? 'Ya hay una jaladera con ese nombre.' : '');
+/** Campo del alias; vacío al agregar = "Jaladera N". */
+const campoAlias = (id, valor = '', opcional = true) => `Alias${opcional ? ' (opcional)' : ''}<input class="input" id="${id}" maxlength="30" autocomplete="off" ${opcional ? '' : 'required'} value="${esc(valor)}" placeholder="Ej. Quirós, Viejito…">
+      <small class="muted">${opcional ? `Con ese nombre la van a ver todos. Si lo dejas vacío se llamará «${esc(nombreLibre())}».` : 'Con ese nombre la van a ver todos en el grupo.'}</small>`;
+const errorNombre = (nombre, id = null) => (!nombre ? 'Ponle un alias.'
+  : state.listas.some((l) => l.id !== id && l.nombre.toLowerCase() === nombre.toLowerCase()) ? 'Ya hay una jaladera con ese alias.' : '');
 /** Deja en uso una jaladera recién guardada y recarga. */
 async function estrenarJaladera(id) {
   state.jalId = id; pref.set('jaladera', String(id)); state.jalBuscar = '';
@@ -2018,7 +2023,7 @@ function modalNuevaJaladera() {
   const m = modal(`<form class="modal-form">
     <h3>Agregar jaladera</h3>
     <p class="muted">Se guarda aparte de las que ya hay y la app calcula de una vez los aciertos que habría tenido.</p>
-    <label class="field">Nombre<input class="input" id="nNom" maxlength="30" required value="${esc(nombreLibre())}"></label>
+    <label class="field">${campoAlias('nNom')}</label>
     <label class="field">Pega la tabla, una línea por número (opcional)
       <textarea class="input" id="nTxt" rows="6" placeholder="00: 55 05 50&#10;01: 56 06 51&#10;02: 57 07 52"></textarea></label>
     <p class="muted" style="font-size:13px">Si la dejas vacía, después la llenas a mano o desde Excel.</p>
@@ -2029,7 +2034,7 @@ function modalNuevaJaladera() {
   $('#nXls', m.el).addEventListener('click', () => { const nombre = $('#nNom', m.el).value.trim(); m.cerrar(); ACCIONES.importar(); state.destinoImportar = { nueva: true, nombre }; });
   $('form', m.el).addEventListener('submit', async (e) => {
     e.preventDefault();
-    const nombre = $('#nNom', m.el).value.trim();
+    const nombre = $('#nNom', m.el).value.trim() || nombreLibre();
     let datos;
     try { datos = leerTexto($('#nTxt', m.el).value); } catch (ex) { err.textContent = ex.message; return; }
     err.textContent = errorNombre(nombre);
@@ -2045,8 +2050,8 @@ function modalNuevaJaladera() {
 
 function modalRenombrar() {
   const l = listaPorId(state.jalId);
-  const m = modal(`<form class="modal-form"><h3>Renombrar jaladera</h3>
-    <label class="field">Nombre<input class="input" id="nNom" maxlength="30" required value="${esc(l.nombre)}"></label>
+  const m = modal(`<form class="modal-form"><h3>Alias de la jaladera</h3>
+    <label class="field">${campoAlias('nNom', l.nombre, false)}</label>
     <p class="form-error" id="nErr"></p>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary">Guardar</button></div></form>`);
   $('form', m.el).addEventListener('submit', async (e) => {
@@ -2056,7 +2061,7 @@ function modalRenombrar() {
     if (err.textContent) return;
     try {
       if ((await conPin((pin) => store.guardarLista(pin, { id: l.id, nombre }))) === CANCEL) return;
-      m.cerrar(); toast('Nombre cambiado', 'ok'); await recargar();
+      m.cerrar(); toast(`Ahora se llama «${nombre}»`, 'ok'); await recargar();
     } catch (ex) { err.textContent = ex.message; }
   });
 }
@@ -2087,14 +2092,14 @@ async function importarArchivo(file) {
     <label class="field">Guardar en<select class="input" id="iDest">
       <option value="" ${enNueva ? 'selected' : ''}>Una jaladera nueva</option>
       ${state.listas.map((l) => `<option value="${l.id}" ${!enNueva && l.id === act.id ? 'selected' : ''}>Reemplazar «${esc(l.nombre)}» (${Object.keys(l.datos).length} números)</option>`).join('')}</select></label>
-    <label class="field" id="iNomBox" ${enNueva ? '' : 'hidden'}>Nombre<input class="input" id="iNom" maxlength="30" value="${esc(destino?.nombre || nombreLibre())}"></label>
+    <label class="field" id="iNomBox" ${enNueva ? '' : 'hidden'}>${campoAlias('iNom', destino?.nombre)}</label>
     <p class="form-error" id="iErr"></p>
     <div class="modal-actions"><button class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" id="iOk">Importar ${info.total} números</button></div>
   </div>`, { wide: true });
   $('#iDest', m.el).addEventListener('change', (e) => { $('#iNomBox', m.el).hidden = !!e.target.value; });
   $('#iOk', m.el).addEventListener('click', async () => {
     const id = Number($('#iDest', m.el).value) || null;
-    const nombre = id ? undefined : $('#iNom', m.el).value.trim();
+    const nombre = id ? undefined : $('#iNom', m.el).value.trim() || nombreLibre();
     $('#iErr', m.el).textContent = id ? '' : errorNombre(nombre);
     if ($('#iErr', m.el).textContent) return;
     $('#iOk', m.el).disabled = true;

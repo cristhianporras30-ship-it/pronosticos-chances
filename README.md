@@ -22,11 +22,12 @@ App web para registrar los resultados de los sorteos (Nicaragua y Costa Rica, o 
 
 ## Varias jaladeras
 
-- Se pueden tener varias jaladeras (hasta 12) y cambiar de una a otra con el interruptor **Jaladera en uso** (Hoy, Región, Historial, Estadísticas y Jaladeras). La elección se guarda en cada equipo; no se la cambia a los demás.
+- Se pueden tener varias jaladeras (hasta 12) y cambiar de una a otra con el interruptor **Jaladera en uso** (Hoy, Otros, Historial, Estadísticas y Jaladeras). La elección se guarda en cada equipo; no se la cambia a los demás.
 - Al cambiar se recalcula todo con los sorteos anteriores: pronóstico, aciertos, historial y modelo.
 - **Estadísticas → ¿Cuál jaladera conviene más?** compara todas con los mismos sorteos: aciertos, efectividad y lo que daría el azar con esa cantidad de números. "Va mejor" es la que más supera al azar; solo se da por segura si la prueba pareada da p < 0,05 (con corrección si hay 3 o más).
 - **Hoy → Este sorteo con cada jaladera** muestra el número de cada una y los que coinciden en todas.
-- En **Jaladeras** se agregan (pegando la tabla, a mano o con Excel), se renombran y se eliminan. Pide el PIN.
+- En **Jaladeras** se agregan (pegando la tabla, a mano o con Excel), se les cambia el **alias** y se eliminan. Pide el PIN.
+- **Alias:** es el campo `nombre` (hasta 30 letras, sin repetir). Las actuales son **Quirós** (1) y **Viejito** (2). Al agregar una es opcional: si queda vacío se llama "Jaladera N".
 - Datos: tabla `jaladera_listas` (una fila por jaladera, `datos` = `{"00": ["55","05"], …}`). La tabla vieja `jaladeras` queda solo como respaldo.
 
 ## Uso diario
@@ -88,7 +89,7 @@ Sale en la cadena de **Hoy**; sus estadísticas y resultados están en la pesta�
 - **Solo recibe (`soloRecibe`):** se pronostica con las jaladeras de los sorteos anteriores del día (Nicaragua, Costa Rica y la misma Papa), pero sus resultados **no cuentan** para los pronósticos, aciertos ni estadísticas de los demás.
 - **Horarios:** 11:30 AM y 4 PM todos los días; 10 PM solo viernes y sábado (`REGION.PC` en `js/logic.js`).
 - **Fuentes:** loteriascostarica.com y resultadosloterias.net (no hay página oficial). El de las 10 PM solo lo publica la segunda.
-- **Historial 2026:** 807 resultados comparados entre las dos páginas (688 iguales). Donde no coinciden (13 ene, 21 y 22 abr, 7 ago y 23 dic) se dejó en blanco.
+- **Historial 2026:** 807 resultados comparados entre las dos páginas (688 iguales). Donde no coinciden (13 ene, 21 y 22 abr y 7 ago) se dejó en blanco; el 23 dic 11:30 AM fue 49, confirmado por el grupo.
 - **Carga automática:** `sync-region`, código `PC`. Las dos páginas a veces rechazan al servidor (HTTP 403, igual que DataLoto); si falta un resultado, la app muestra los enlaces para registrarlo a mano.
 
 ## 🎟️ Lotto (Costa Rica)
