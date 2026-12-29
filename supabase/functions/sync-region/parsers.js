@@ -36,10 +36,11 @@ export const CAMPOS_HN = { n11am: '11:00', n3pm: '15:00', n9pm: '21:00' };
 /**
  * API oficial de Loto El Salvador (loto.sv/api/resultados_diaria_sv.php?fecha=YYYY-MM-DD):
  * { "11": { par1: "71" } | null, "18": …, "21": … }, una respuesta por día: [[fecha, texto], …].
- * El 00 llega como null, igual que un sorteo sin publicar. Por eso un vacío solo se toma como 00
- * cuando ya hay publicado un sorteo posterior (en 2026 se cumplió en los 13 vacíos que hubo).
+ * El 00 llega como null, igual que un sorteo sin publicar. Por eso un vacío solo se toma como 00 cuando ya
+ * hay publicado un sorteo posterior y `yaEsViejo(fecha, hora)`: a veces publican varias horas tarde
+ * (el 28 dic 2026 el de las 6 PM salió a las 9:17 PM). En 2026, 11 de 13 vacíos los confirmó otra página como 00.
  */
-export function parseLotoSV(dias, horasValidas) {
+export function parseLotoSV(dias, horasValidas, yaEsViejo) {
   const todos = [];
   for (const [fecha, texto] of [...dias].sort((a, b) => a[0].localeCompare(b[0]))) {
     const j = JSON.parse(texto) || {};
@@ -49,7 +50,7 @@ export function parseLotoSV(dias, horasValidas) {
     }
   }
   const ultimo = todos.findLastIndex((x) => x.numero);
-  return todos.map((x, i) => (x.vacio && i < ultimo ? { ...x, numero: '00' } : x))
+  return todos.map((x, i) => (x.vacio && i < ultimo && yaEsViejo(x.fecha, x.hora) ? { ...x, numero: '00' } : x))
     .filter((x) => x.numero).map(({ fecha, hora, numero }) => ({ fecha, hora, numero }));
 }
 

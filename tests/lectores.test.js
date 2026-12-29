@@ -19,11 +19,14 @@ test('Papa · ResultadosLoterias: solo Día y Tarde, y nada si la página muestr
   assert.deepEqual(txt(R.parsePapaRLN(html, '2026-12-23')), ['2026-12-23 11:30 49', '2026-12-23 16:00 22']);
   assert.deepEqual(R.parsePapaRLN(html, '2026-12-22'), []);
 });
-test('El Salvador oficial: un vacío es 00 solo si ya se publicó un sorteo posterior', () => {
-  const sv = (...dias) => txt(R.parseLotoSV(dias, ['11:00', '18:00', '21:00']));
+test('El Salvador oficial: un vacío es 00 solo si ya se publicó un sorteo posterior y pasó suficiente tiempo', () => {
+  let viejo = true;
+  const sv = (...dias) => txt(R.parseLotoSV(dias, ['11:00', '18:00', '21:00'], () => viejo));
   assert.deepEqual(sv(['2026-12-23', '{"11":{"par1":"4"},"18":{"par1":"20"},"21":null}']), ['2026-12-23 11:00 04', '2026-12-23 18:00 20']);
   assert.deepEqual(sv(['2026-12-23', '{"11":{"par1":"4"},"18":null,"21":{"par1":"7"}}']), ['2026-12-23 11:00 04', '2026-12-23 18:00 00', '2026-12-23 21:00 07']);
   assert.deepEqual(sv(['2026-12-24', '{"11":{"par1":"9"}}'], ['2026-12-23', '{"21":null}']), ['2026-12-23 21:00 00', '2026-12-24 11:00 09']);
+  viejo = false;
+  assert.deepEqual(sv(['2026-12-28', '{"11":{"par1":"12"},"18":null,"21":{"par1":"56"}}']), ['2026-12-28 11:00 12', '2026-12-28 21:00 56']);
 });
 test('Honduras · DataLoto y Bolita Sabia', () => {
   assert.deepEqual(txt(R.parseDataLoto('{"diaria":[{"fecha":"3-12-2026","n11am":"04","n3pm":"","n9pm":"28"}]}', R.CAMPOS_HN)), ['2026-12-03 11:00 04', '2026-12-03 21:00 28']);

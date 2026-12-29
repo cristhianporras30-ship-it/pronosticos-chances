@@ -16,6 +16,7 @@ const NOMBRE: Record<Pais, string> = { HN: 'Honduras', SV: 'El Salvador', PC: 'P
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const OFFSET_MIN = -6 * 60; // Honduras, El Salvador y Costa Rica: UTC-6 todo el año
 const ESPERA_FUENTE_UNICA_MIN = 20;
+const ESPERA_VACIO_MIN = 12 * 60; // un vacío de El Salvador se toma como 00 hasta pasadas 12 horas
 const MARGEN_MIN = 3;
 
 const CORS = {
@@ -83,10 +84,11 @@ const FUENTES: Record<Pais, Fuente[]> = {
   SV: [
     {
       nombre: 'Oficial',
-      // Se pide también el día siguiente: un 9 PM vacío solo se sabe que fue 00 cuando ya salió un sorteo posterior
+      // Se pide también el día siguiente: un 9 PM vacío solo se toma como 00 cuando ya salió un sorteo posterior
       leer: async (fechas) => {
         const dias = [...new Set(fechas.flatMap((f) => [f, isoDia(Date.parse(f + 'T00:00:00Z') + 86400000)]))].filter((f) => f <= hoyCR());
-        return parseLotoSV(await Promise.all(dias.map(async (f) => [f, await bajar(`https://loto.sv/api/resultados_diaria_sv.php?fecha=${f}`)])), HORAS.SV);
+        return parseLotoSV(await Promise.all(dias.map(async (f) => [f, await bajar(`https://loto.sv/api/resultados_diaria_sv.php?fecha=${f}`)])), HORAS.SV,
+          (f: string, h: string) => minutosDesde(f, h) >= ESPERA_VACIO_MIN);
       },
     },
     magayo('el-salvador', HORAS.SV),
