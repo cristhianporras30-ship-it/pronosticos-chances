@@ -16,10 +16,18 @@ test('Papa Caliente recibe a Nicaragua, Costa Rica y a la misma Papa', () => ass
   'mismo 2026-12-23: Nicaragua 11:00, Papa Caliente 11:30, Costa Rica 12:55, Nicaragua 15:00']));
 test('con Papa en la cadena, Costa Rica no la usa como fuente', () => assert.deepEqual(fuentes('PC', 'Costa Rica 12:55', '2026-12-23'), [
   'mismo 2026-12-23: Nicaragua 11:00']));
-test('la Papa de las 10 PM solo juega viernes y sábado', () => {
-  const s = L.sorteosRegion('PC').find((x) => x.hora === '22:00');
-  const dias = ['20', '21', '22', '23', '24', '25', '26'].filter((d) => L.juegaEn(s, `2026-12-${d}`));
-  assert.deepEqual(dias, ['25', '26']);
+test('Papa Caliente juega a las 11:30 AM y 4 PM, y no aparece ningún resultado viejo de las 10 PM', () => {
+  assert.deepEqual(L.sorteosRegion('PC').map((s) => s.hora), ['11:30', '16:00']);
+  const f = (hora) => ({ id: hora, pais: 'PC', hora, fecha: '2026-12-18', numero: '10' });
+  assert.deepEqual(L.resultadosRegion([f('16:00'), f('22:00')], 'PC').map((r) => r.id), ['16:00']);
+});
+test('días sin sorteo: Costa Rica sigue el calendario de la JPS y la Papa descansa el 1 de enero y el 25 de diciembre', () => {
+  const juegan = (fecha) => [...principales, ...L.sorteosRegion('PC')].filter((s) => L.juegaEn(s, fecha)).map((s) => s.id).filter((id) => !id.startsWith('Nica'));
+  const cr = ['Costa Rica 12:55', 'Costa Rica 16:30', 'Costa Rica 19:30'], pc = ['PC-11:30', 'PC-16:00'];
+  assert.deepEqual(juegan('2026-12-23'), [...cr, ...pc]);
+  assert.deepEqual(juegan('2026-12-24'), [...cr.slice(0, 2), ...pc]);
+  assert.deepEqual(juegan('2026-12-25'), []);
+  assert.deepEqual(juegan('2027-03-26'), pc); // Viernes Santo
 });
 test('El Salvador de las 6 PM existe desde el 24 de agosto de 2026', () => {
   const s = L.sorteosRegion('SV').find((x) => x.hora === '18:00');
@@ -70,8 +78,8 @@ test('pendientes: da tiempo a la carga automática (45 min; Papa, 20)', () => {
   assert.deepEqual(pend(papa, [], { desde: '2026-12-23', ahora: hora('11:50') }), ['2026-12-23 PC-11:30']);
 });
 test('pendientes: no pide sorteos que no juegan ese día ni de antes de su primer dato', () => {
-  const papa = L.sorteosRegion('PC');
-  assert.ok(!pend(papa, [], { ahora: hora('23:59') }).some((x) => x.endsWith('22:00')));
+  const navidad = { desde: '2026-12-24', hasta: '2026-12-25', ahora: new Date(2026, 11, 26, 9) }, cr = principales.filter((s) => s.pais === 'Costa Rica');
+  assert.deepEqual(pend([...cr, ...L.sorteosRegion('PC')], [], navidad), ['2026-12-24 PC-11:30', '2026-12-24 Costa Rica 12:55', '2026-12-24 PC-16:00', '2026-12-24 Costa Rica 16:30']);
   assert.deepEqual(pend(principales.slice(0, 1), [], { ahora: hora('23:00'), inicio: () => '2026-12-23' }), ['2026-12-23 Nicaragua 11:00']);
   assert.deepEqual(pend(principales, [], { ahora: hora('23:00'), inicio: () => undefined }), []);
 });

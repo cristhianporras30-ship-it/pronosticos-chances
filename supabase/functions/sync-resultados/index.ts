@@ -1,22 +1,27 @@
 // Sincroniza automáticamente los resultados de los sorteos.
-//  · Costa Rica (Nuevos Tiempos): JPS oficial + LoteríayPirámides (copia de la JPS)
-//  · Nicaragua (Loto Diaria):     LoteríayPirámides + Yelu
-// Regla: si 2 fuentes coinciden se guarda al momento; con una sola fuente se espera
+//  · Costa Rica (Nuevos Tiempos): API oficial de la JPS + TiemposHoy + LotteryFool + Lotería y Pirámides.
+//  · Nicaragua (Loto Diaria):     LotteryFool + TiemposHoy + Lotería y Pirámides (no hay fuente oficial que responda a servidores).
+// Regla: la fuente oficial se guarda al momento, igual que 2 páginas que coincidan; con una sola página se espera
 // ESPERA_FUENTE_UNICA_MIN minutos; si no coinciden, no se guarda y se anota el conflicto.
 // Nunca sobrescribe un resultado ya registrado: si difiere, lo anota en sync_log.
-// Se llama desde pg_cron cada 10 min y desde la app (máximo una revisión real por minuto).
+// Se llama desde pg_cron cada 5 min y desde la app (máximo una revisión real por minuto).
 import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
-import { indexar, parseJPS, parseLyP, parseLyPCR, parseYelu } from './parsers.js';
+import { juegaJPS } from './calendario.js';
+import { indexar, parseApiJPS, parseLotteryFool, parseLyP, parseLyPCR, parseTiemposHoy } from './parsers.js';
 
-type Fuente = { nombre: string; url: string; parser: (html: string) => { fecha: string; hora: string; numero: string }[] };
+type Fila = { fecha: string; hora: string; numero: string };
+type Fuente = { nombre: string; url: string; parser: (texto: string) => Fila[]; oficial?: boolean };
 const FUENTES: Record<'cr' | 'ni', Fuente[]> = {
   cr: [
-    { nombre: 'JPS', url: 'https://www.jps.go.cr/resultados/nuevos-tiempos-reventados', parser: parseJPS },
+    { nombre: 'JPS', url: 'https://integration.jps.go.cr/api/App/nuevostiempos/page', parser: parseApiJPS, oficial: true },
+    { nombre: 'TiemposHoy', url: 'https://tiemposhoy.com/', parser: (t) => parseTiemposHoy(t, 'cr') },
+    { nombre: 'LotteryFool', url: 'https://www.lotteryfool.com/result/jps-nuevos-tiempos', parser: parseLotteryFool },
     { nombre: 'LyP', url: 'https://loteriaypiramides.com/costa-rica/nuevos-tiempos', parser: parseLyPCR },
   ],
   ni: [
+    { nombre: 'LotteryFool', url: 'https://www.lotteryfool.com/result/nicaragua-loto-diaria', parser: parseLotteryFool },
+    { nombre: 'TiemposHoy', url: 'https://tiemposhoy.com/', parser: (t) => parseTiemposHoy(t, 'ni') },
     { nombre: 'LyP', url: 'https://loteriaypiramides.com/nicaragua/loto-diaria', parser: parseLyP },
-    { nombre: 'Yelu', url: 'https://www.yelu.com.ni/lottery/results/diaria', parser: parseYelu },
   ],
 };
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
@@ -41,8 +46,8 @@ const minutosDesde = (fecha: string, hora: string) =>
 
 async function bajar(url: string) {
   const r = await fetch(url, {
-    headers: { 'User-Agent': UA, 'Accept': 'text/html', 'Accept-Language': 'es' },
-    signal: AbortSignal.timeout(20000),
+    headers: { 'User-Agent': UA, 'Accept': 'application/json, text/html', 'Accept-Language': 'es' },
+    signal: AbortSignal.timeout(15000),
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return new TextDecoder('latin1').decode(await r.arrayBuffer()); // los lectores solo usan ASCII
@@ -84,7 +89,8 @@ Deno.serve(async (req) => {
         if (minutosDesde(fecha, hora) >= MARGEN_MIN) candidatos.push({ id: s.id, pais: s.pais, tipo, fecha, hora });
       }
     }
-    const pendientes = candidatos.filter((c) => !yaHay.has(`${c.fecha}|${c.id}`));
+    // Lo que falta de verdad: en los días sin sorteo de la JPS no se espera nada de Costa Rica
+    const pendientes = candidatos.filter((c) => !yaHay.has(`${c.fecha}|${c.id}`) && (c.tipo !== 'cr' || juegaJPS(c.fecha, c.hora)));
     if (!pendientes.length && !verificar) {
       // Todo al día: se anota la revisión (sin descargar nada) para que la app muestre que está funcionando
       const { data: log } = await sb.from('sync_log')
@@ -96,13 +102,15 @@ Deno.serve(async (req) => {
     // Descargar solo lo necesario
     const tipos = new Set<'cr' | 'ni'>(verificar ? ['cr', 'ni'] : pendientes.map((p) => p.tipo));
     const estadoFuentes: Record<string, string> = {};
-    const datos: Record<'cr' | 'ni', { nombre: string; mapa: Map<string, string> }[]> = { cr: [], ni: [] };
+    const datos: Record<'cr' | 'ni', { nombre: string; oficial?: boolean; mapa: Map<string, string> }[]> = { cr: [], ni: [] };
+    const paginas = new Map<string, Promise<string>>(); // una misma página puede servir a los dos países
+    const pagina = (url: string) => { if (!paginas.has(url)) paginas.set(url, bajar(url)); return paginas.get(url)!; };
     await Promise.all([...tipos].flatMap((t) => FUENTES[t].map(async (f) => {
       const id = `${t.toUpperCase()}·${f.nombre}`;
       try {
-        const lista = f.parser(await bajar(f.url));
+        const lista = f.parser(await pagina(f.url));
         estadoFuentes[id] = `ok (${lista.length})`;
-        datos[t].push({ nombre: f.nombre, mapa: indexar(lista) });
+        datos[t].push({ nombre: f.nombre, oficial: f.oficial, mapa: indexar(lista) });
       } catch (e) { estadoFuentes[id] = (e as Error).message; }
     })));
     const errores = [...tipos]
@@ -114,6 +122,9 @@ Deno.serve(async (req) => {
       const k = `${c.fecha}|${c.hora}`;
       const votos = datos[c.tipo].map((d) => ({ f: d.nombre, n: d.mapa.get(k) })).filter((v) => v.n);
       if (!votos.length) return { estado: 'esperando' as const };
+      // El dato oficial manda: basta por sí solo y decide si alguna página publicó otra cosa
+      const oficial = datos[c.tipo].find((d) => d.oficial)?.mapa.get(k);
+      if (oficial) return { estado: 'ok' as const, numero: oficial, autor: `Auto · ${votos.filter((v) => v.n === oficial).map((v) => v.f).join('+')}` };
       const cuenta = new Map<string, string[]>();
       for (const v of votos) cuenta.set(v.n!, [...(cuenta.get(v.n!) ?? []), v.f]);
       const orden = [...cuenta.entries()].sort((a, b) => b[1].length - a[1].length);

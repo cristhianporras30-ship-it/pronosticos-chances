@@ -1,4 +1,5 @@
-import { pChi2 } from './gordo.js?v=20261223h';
+import { pChi2 } from './gordo.js?v=20261228a';
+import { juegaJPS } from './calendario.js?v=20261228a';
 
 // ============ Utilidades de números y fechas ============
 export const pad2 = (n) => String(n).padStart(2, '0');
@@ -88,8 +89,12 @@ export function paisesActivos(sorteos) {
   return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1])).map(([p]) => p);
 }
 
-/** ¿El sorteo se juega ese día? (`dias` = días de la semana, 0 domingo … 6 sábado; sin `dias` juega siempre) */
-export const juegaEn = (s, fecha) => (!s.desde || fecha >= s.desde) && (!s.dias || s.dias.includes(parseISO(fecha).getDay()));
+/** ¿El sorteo se juega ese día? Costa Rica sigue el calendario de la JPS y la Papa descansa el 1 de enero y el 25 de diciembre. */
+export function juegaEn(s, fecha) {
+  if (s.desde && fecha < s.desde) return false;
+  if (s.pais === 'Costa Rica') return juegaJPS(fecha, s.hora);
+  return s.pais !== 'Papa Caliente' || !['01-01', '12-25'].includes(fecha.slice(5));
+}
 
 /** Minutos que se le dan a la carga automática antes de avisar que falta un resultado (la de Papa casi nunca entra). */
 const esperaAviso = (s) => (s.soloRecibe ? 20 : 45);
@@ -340,8 +345,7 @@ export function pronosticoEstadistico(p, modelo, pais, fecha) {
 // Los demás van aparte de la cadena principal: cada uno forma su propia cadena con sus sorteos del día
 // y se pronostica con la misma jaladera y el mismo modelo estadístico.
 export const REGION = {
-  // La Papa de las 10 PM solo juega viernes (5) y sábado (6)
-  PC: { cod: 'PC', nombre: 'Papa Caliente', color: '#fb923c', horas: ['11:30', '16:00', '22:00'], dias: { '22:00': [5, 6] }, soloRecibe: true },
+  PC: { cod: 'PC', nombre: 'Papa Caliente', color: '#fb923c', horas: ['11:30', '16:00'], soloRecibe: true },
   HN: { cod: 'HN', nombre: 'Honduras', color: '#2dd4bf', horas: ['11:00', '15:00', '21:00'] },
   // El sorteo de las 6 PM empezó el 24 de agosto de 2026
   SV: { cod: 'SV', nombre: 'El Salvador', color: '#818cf8', horas: ['11:00', '18:00', '21:00'], desde: { '18:00': '2026-08-24' } },
@@ -350,11 +354,11 @@ export const REGION = {
 /** Sorteos de un país de la región con la misma forma que los de la tabla `sorteos`. */
 export function sorteosRegion(cod) {
   const r = REGION[cod];
-  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true, dias: r.dias?.[hora], desde: r.desde?.[hora], soloRecibe: !!r.soloRecibe }));
+  return r.horas.map((hora) => ({ id: `${cod}-${hora}`, nombre: '', pais: r.nombre, hora, color: r.color, activo: true, desde: r.desde?.[hora], soloRecibe: !!r.soloRecibe }));
 }
-/** Filas de `region_resultados` de un país → resultados con `sorteo_id` como los principales. */
+/** Filas de `region_resultados` de un país → resultados con `sorteo_id` como los principales (sin horarios que ya no se usan). */
 export function resultadosRegion(filas, cod) {
-  return filas.filter((f) => f.pais === cod)
+  return filas.filter((f) => f.pais === cod && REGION[cod].horas.includes(f.hora))
     .map((f) => ({ id: f.id, sorteo_id: `${cod}-${f.hora}`, fecha: f.fecha, numero: f.numero, autor: f.autor, created_at: f.created_at }))
     .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.sorteo_id.localeCompare(b.sorteo_id));
 }

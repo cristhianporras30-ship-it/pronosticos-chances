@@ -1,21 +1,18 @@
 // Sincroniza La Diaria de Honduras (11 AM, 3 PM, 9 PM) y El Salvador (11 AM, 6 PM, 9 PM).
 //  · El Salvador: API oficial de Loto (loto.sv) + magayo.
 //  · Honduras:    DataLoto (datalotohn.com) + Bolita Sabia + magayo (loto.hn bloquea a los servidores).
-//  · Papa Caliente (Costa Rica, 11:30 AM, 4 PM y viernes/sábado 10 PM): loteriascostarica.com + resultadosloterias.net.
+//  · Papa Caliente (Costa Rica, 11:30 AM y 4 PM): loteriascostarica.com + resultadosloterias.net.
 // Regla: si 2 fuentes coinciden se guarda al momento; con una sola fuente se espera
 // ESPERA_FUENTE_UNICA_MIN minutos; si no coinciden, no se guarda y se anota el conflicto.
 // Nunca sobrescribe un resultado ya registrado.
-// Se llama desde pg_cron cada 10 min y desde la app (máximo una revisión real por minuto).
+// Se llama desde pg_cron cada 5 min y desde la app (máximo una revisión real por minuto).
 import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { CAMPOS_HN, indexar, parseBolita, parseDataLoto, parseLotoSV, parseMagayo, parsePapaLCR, parsePapaRLN } from './parsers.js';
 
 type Pais = 'HN' | 'SV' | 'PC';
 type Fila = { fecha: string; hora: string; numero: string };
-const HORAS: Record<Pais, string[]> = { HN: ['11:00', '15:00', '21:00'], SV: ['11:00', '18:00', '21:00'], PC: ['11:30', '16:00', '22:00'] };
+const HORAS: Record<Pais, string[]> = { HN: ['11:00', '15:00', '21:00'], SV: ['11:00', '18:00', '21:00'], PC: ['11:30', '16:00'] };
 const NOMBRE: Record<Pais, string> = { HN: 'Honduras', SV: 'El Salvador', PC: 'Papa Caliente' };
-/** La Papa de las 10 PM solo juega viernes y sábado. */
-const juega = (pais: Pais, hora: string, fecha: string) =>
-  pais !== 'PC' || hora !== '22:00' || [5, 6].includes(new Date(`${fecha}T12:00:00Z`).getUTCDay());
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const OFFSET_MIN = -6 * 60; // Honduras, El Salvador y Costa Rica: UTC-6 todo el año
 const ESPERA_FUENTE_UNICA_MIN = 20;
@@ -84,7 +81,14 @@ const FUENTES: Record<Pais, Fuente[]> = {
     magayo('honduras', HORAS.HN),
   ],
   SV: [
-    porFecha('Oficial', (f) => `https://loto.sv/api/resultados_diaria_sv.php?fecha=${f}`, (t, f) => parseLotoSV(t, f, HORAS.SV)),
+    {
+      nombre: 'Oficial',
+      // Se pide también el día siguiente: un 9 PM vacío solo se sabe que fue 00 cuando ya salió un sorteo posterior
+      leer: async (fechas) => {
+        const dias = [...new Set(fechas.flatMap((f) => [f, isoDia(Date.parse(f + 'T00:00:00Z') + 86400000)]))].filter((f) => f <= hoyCR());
+        return parseLotoSV(await Promise.all(dias.map(async (f) => [f, await bajar(`https://loto.sv/api/resultados_diaria_sv.php?fecha=${f}`)])), HORAS.SV);
+      },
+    },
     magayo('el-salvador', HORAS.SV),
   ],
   PC: [
@@ -122,7 +126,7 @@ Deno.serve(async (req) => {
     const candidatos: Cand[] = [];
     for (const pais of ['HN', 'SV', 'PC'] as Pais[]) {
       for (const hora of HORAS[pais]) {
-        for (const fecha of fechas) if (juega(pais, hora, fecha) && minutosDesde(fecha, hora) >= MARGEN_MIN) candidatos.push({ pais, fecha, hora });
+        for (const fecha of fechas) if (minutosDesde(fecha, hora) >= MARGEN_MIN) candidatos.push({ pais, fecha, hora });
       }
     }
     const pendientes = candidatos.filter((c) => !yaHay.has(`${c.pais}|${c.fecha}|${c.hora}`));

@@ -35,17 +35,22 @@ export const CAMPOS_HN = { n11am: '11:00', n3pm: '15:00', n9pm: '21:00' };
 
 /**
  * API oficial de Loto El Salvador (loto.sv/api/resultados_diaria_sv.php?fecha=YYYY-MM-DD):
- * { "11": { par1: "71" } | null, "18": …, "21": … }. Ojo: el 00 llega como null, así que null = sin dato.
+ * { "11": { par1: "71" } | null, "18": …, "21": … }, una respuesta por día: [[fecha, texto], …].
+ * El 00 llega como null, igual que un sorteo sin publicar. Por eso un vacío solo se toma como 00
+ * cuando ya hay publicado un sorteo posterior (en 2026 se cumplió en los 13 vacíos que hubo).
  */
-export function parseLotoSV(texto, fecha, horasValidas) {
-  const j = JSON.parse(texto);
-  const out = [];
-  for (const [h, v] of Object.entries(j || {})) {
-    const hora = `${pad2(h)}:00`;
-    const n = v && v.par1 != null ? num(String(v.par1).trim().padStart(2, '0')) : null;
-    if (n && horasValidas.includes(hora)) out.push({ fecha, hora, numero: n });
+export function parseLotoSV(dias, horasValidas) {
+  const todos = [];
+  for (const [fecha, texto] of [...dias].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const j = JSON.parse(texto) || {};
+    for (const hora of [...horasValidas].sort()) {
+      const v = j[String(+hora.slice(0, 2))];
+      if (v !== undefined) todos.push({ fecha, hora, numero: v && v.par1 != null ? num(String(v.par1).trim().padStart(2, '0')) : null, vacio: v === null });
+    }
   }
-  return out;
+  const ultimo = todos.findLastIndex((x) => x.numero);
+  return todos.map((x, i) => (x.vacio && i < ultimo ? { ...x, numero: '00' } : x))
+    .filter((x) => x.numero).map(({ fecha, hora, numero }) => ({ fecha, hora, numero }));
 }
 
 /** bolitasabia.com/sorteo/YYYY-MM-DD: "Sorteo 9:00 PM →</a> <span>Diaria 56 +0 · …" */
@@ -90,7 +95,7 @@ export function parsePapaLCR(html, fecha) {
   for (const c of html.split('class="card result-card').slice(1)) {
     const nombre = (c.match(/mb-0">([^<]*)</)?.[1] || '').trim().toUpperCase();
     if (!nombre.startsWith('PAPA CALIENTE') || c.match(/\d{4}-\d{2}-\d{2}/)?.[0] !== fecha) continue;
-    const hora = /11/.test(nombre) ? '11:30' : /\b4\b/.test(nombre) ? '16:00' : /\b10\b|NOCHE/.test(nombre) ? '22:00' : null;
+    const hora = /11/.test(nombre) ? '11:30' : /\b4\b/.test(nombre) ? '16:00' : null;
     const nums = [...c.matchAll(/btn-circle[^>]*>\s*(\w+)/g)].map((x) => num(x[1]));
     if (!hora || !nums.length) continue;
     if (!votos.has(hora)) votos.set(hora, new Set());
@@ -107,7 +112,7 @@ export function parsePapaRLN(html, fecha) {
   if (i < 0 || j < 0) return [];
   const celdas = [...html.slice(i, j).matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => c[1].replace(/<[^>]+>|\s/g, ''));
   if (celdas.slice(0, 3).join() !== 'Día,Tarde,Noche') return [];
-  return ['11:30', '16:00', '22:00'].map((hora, k) => ({ fecha, hora, numero: num(celdas[k + 3]) })).filter((r) => r.numero);
+  return ['11:30', '16:00'].map((hora, k) => ({ fecha, hora, numero: num(celdas[k + 3]) })).filter((r) => r.numero);
 }
 
 export function indexar(lista) {

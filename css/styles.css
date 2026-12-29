@@ -410,6 +410,7 @@ button.chip:hover { border-color: var(--border-strong); background: var(--surfac
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
 .kpi { padding: 16px 18px; border-radius: 18px; border: 1px solid var(--border); background: var(--surface); }
 .kpi span { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+.kpi .ball { display: inline-grid; }
 .kpi strong { display: block; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .kpi small { color: var(--faint); font-size: 12px; }
 .kpi.accent strong { color: var(--gold); }
@@ -1187,4 +1188,72 @@ input[type=color] { width: 36px; height: 32px; padding: 0; border: 0; background
   .pend-fila .btn { padding: 6px 8px; font-size: 12px; }
   .pend-fila .num-input { width: 58px; }
   .pend .btn { width: 100%; justify-content: center; }
+}
+
+/* ---------------------------------------------------------------- 3 Monazos */
+.hcell.sin { width: 36px; height: 36px; color: var(--faint); opacity: .5; }
+.lotto-hero.mz-hero { border-color: rgba(163, 230, 53, .3); background: radial-gradient(120% 160% at 0% 0%, rgba(163, 230, 53, .12), transparent 55%), var(--surface); }
+.mz-hero .lh-tit { width: 84px; letter-spacing: 0; text-transform: none; font-size: 13px; color: var(--text); }
+.mz-hero .lh-tit small { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+.mz-hero .lh-info > small { display: block; margin-top: 12px; }
+.mz-paso { font-size: 15px; font-weight: 700; margin: 0 0 10px; }
+.mz-modos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
+.mz-modo { display: flex; flex-direction: column; gap: 6px; padding: 14px; text-align: left; color: var(--text); border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface); transition: border-color .15s, background .15s; }
+.mz-modo:hover { background: var(--surface-2); }
+.mz-modo.on { border-color: #a3e635; background: color-mix(in oklab, #a3e635 12%, var(--surface)); box-shadow: inset 0 0 0 1px #a3e635; }
+.mz-m-tit { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.mz-m-tit b { font-size: 15px; }
+.mz-modo small { color: var(--muted); font-size: 12.5px; line-height: 1.4; flex: 1; }
+.mz-m-num { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--muted); }
+.mz-m-num b { color: var(--text); font-variant-numeric: tabular-nums; }
+.mz-envio { gap: 8px; }
+.card .mz-envio { margin-top: 14px; }
+.stats-grid.mz-dos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
+.tabla-modelo td.nw { white-space: nowrap; }
+.sug-balls.mz-grandes { justify-content: center; gap: 12px; }
+.sug-balls.mz-grandes .ball { --s: 64px; }
+.mz-num { display: inline-flex; align-items: center; padding: 5px 11px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font-size: 15px; font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.mz-num.ok { color: #052e1d; background: var(--green); border-color: transparent; }
+button.mz-num { min-height: 44px; padding: 8px 16px; font-size: 17px; }
+button.mz-num:hover { border-color: rgba(255, 194, 61, .6); }
+button.mz-num.on { color: #120d02; background: linear-gradient(135deg, var(--gold), var(--gold-2)); border-color: transparent; }
+.mz-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.mz-reg { display: grid; }
+.mz-reg-fila { display: grid; grid-template-columns: 96px 110px minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.mz-cuando b { display: block; font-size: 14px; }
+.mz-cuando small { color: var(--muted); font-size: 12px; }
+.mz-slots { display: flex; justify-content: center; gap: 18px; margin: 6px 0 18px; }
+.mz-slot { display: grid; justify-items: center; gap: 10px; }
+.mz-slot .icon-btn { width: 56px; height: 40px; }
+.ball.gira { animation: mzGira .5s cubic-bezier(.2, .8, .3, 1.2) backwards; animation-delay: calc(var(--i) * 90ms); }
+@keyframes mzGira { from { transform: translateY(-34px) rotate(-200deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ball.gira { animation: none; } }
+.mz-tools { display: flex; align-items: center; justify-content: center; gap: 10px 16px; flex-wrap: wrap; }
+.mz-escribe { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.mz-escribe .input { width: 84px; text-align: center; font-weight: 700; font-size: 17px; letter-spacing: .12em; }
+.card .mz-lote-tit { margin: 16px 0 8px; text-align: center; }
+.mz-lote-tit + .mz-chips { justify-content: center; }
+.mz-op { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.mz-cuentas td:last-child { white-space: nowrap; }
+.mz-cuentas td b.oro { color: var(--gold); font-size: 15px; }
+.mz-ancha { grid-column: 1 / -1; }
+.mz-mapa { display: grid; grid-template-columns: 34px repeat(10, minmax(0, 1fr)); gap: 5px; align-items: center; text-align: center; font-variant-numeric: tabular-nums; }
+.mz-mapa > b { font-size: 13px; color: var(--muted); }
+.mz-mapa .heat-cell { aspect-ratio: auto; height: 42px; }
+.mz-pos { font-size: 13px; font-weight: 700; color: var(--muted); }
+.mz-eye { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+table.hist.mz-tabla { min-width: 0; }
+.mz-tabla thead th:first-child { text-align: left; padding-left: 16px; }
+@media (max-width: 1000px) { .mz-modos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .mz-hero .lh-fila { flex-direction: row; align-items: center; }
+  .mz-modo { padding: 12px; }
+  .mz-reg-fila { grid-template-columns: 82px minmax(0, 1fr); gap: 8px 10px; }
+  .mz-reg-fila .mz-chips { grid-column: 1 / -1; }
+  .mz-mapa { grid-template-columns: 26px repeat(10, minmax(0, 1fr)); gap: 3px; }
+  .mz-mapa .heat-cell { height: 36px; font-size: 11px; }
+  .mz-op .seg { width: 100%; }
+  .mz-op .seg button { flex: 1; padding: 8px 2px; }
+  .hist.mz-tabla th, .hist.mz-tabla td { padding: 8px 4px; }
+  .hist.mz-tabla th:first-child { padding-left: 10px; }
 }

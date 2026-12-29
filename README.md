@@ -44,14 +44,16 @@ Todos ven lo mismo y en vivo: los datos están en Supabase.
 
 ## Carga automática de resultados
 
-Cada 10 minutos (de 11 AM a 11 PM, hora de CR/NI) el servidor busca los resultados y los guarda solos, con el autor `Auto · <fuente>`:
+Cada 5 minutos (de 11 AM a 11 PM, hora de CR/NI) el servidor busca los resultados y los guarda solos, con el autor `Auto · <fuente>`:
 
 | País | Fuentes |
 |---|---|
-| Costa Rica · Nuevos Tiempos | JPS (oficial) y loteriaypiramides.com |
-| Nicaragua · Loto Diaria | loteriaypiramides.com y yelu.com.ni |
+| Costa Rica · Nuevos Tiempos | API oficial de la JPS, tiemposhoy.com, lotteryfool.com y loteriaypiramides.com |
+| Nicaragua · Loto Diaria | lotteryfool.com, tiemposhoy.com y loteriaypiramides.com |
 
-- Si dos fuentes coinciden se guarda al momento; con una sola fuente espera 20 min después del sorteo.
+- Si dos fuentes coinciden, o si responde la API oficial de la JPS, se guarda al momento; con otra fuente sola espera 20 min después del sorteo.
+- **28 dic 2026:** los de Costa Rica y Nicaragua tardaban porque la página web de la JPS y yelu.com.ni rechazan al servidor (403) y Lotería y Pirámides dejó de publicar a tiempo. Por eso se cambió a la API de la JPS y se agregaron las otras páginas.
+- **Días sin sorteo** (`js/calendario.js`, comprobado con los sorteos de 2023 a 2026): la JPS no juega el 1 de enero, de Jueves a Domingo Santo ni el 25 de diciembre, y el 24 y el 31 de diciembre no hay sorteo de la noche. Esos no se buscan ni se avisan como pendientes. Una suspensión especial (como la de elecciones) se agrega en `SUELTOS`. Hay copias iguales en `sync-resultados` y `sync-monazos`.
 - Si las fuentes no coinciden **no guarda nada** y lo avisa en **Ajustes → Carga automática**.
 - **Nunca reemplaza** un resultado que alguien registró a mano; si no coincide con la página, solo lo avisa.
 - En Ajustes se ve la última revisión y hay un botón **Buscar ahora**. La app también pide una revisión si un sorteo ya pasó hace 15 min y no tiene número.
@@ -82,8 +84,8 @@ Pestaña **Otros**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El S
 - **Pronóstico:** igual que en Hoy, con la misma jaladera y el mismo modelo estadístico, entrenado solo con los resultados de ese país. El primer sorteo del día usa los del día anterior; los demás, los anteriores del mismo día.
 - **Estadísticas:** los que más salen (con la línea del azar), mapa 00–99, calientes y fríos (sorteos sin salir), los más repetidos por horario, terminaciones y decenas con prueba chi-cuadrado, y la tabla del modelo. Periodo de 30 días, 90 días o todo.
 - **Resultados:** tabla por día; tocar un número abre su pronóstico. Se pueden corregir o registrar a mano con el PIN.
-- **Historial:** todo 2026 cargado y comparado entre fuentes (Honduras: DataLoto, Resultados Loterías, magayo y Bolita Sabia; El Salvador: API oficial de loto.sv, DataLoto SV, Resultados Loterías y magayo). Donde no coincidían se usó el dato que confirmaba una tercera fuente. La API oficial de El Salvador devuelve `null` cuando sale el **00**. Los de las 6 PM: 121 resultados (falta el 28 de agosto, sin dato; el 16 de diciembre la oficial dice 73 y magayo 45: se usó la oficial).
-- **Carga automática:** Edge Function `supabase/functions/sync-region` cada 10 min (job `sync-region` de pg_cron). Fuentes que responden desde Supabase: El Salvador → API oficial + magayo; Honduras → DataLoto + Bolita Sabia + magayo (loto.hn y otras bloquean a los servidores). Misma regla: 2 fuentes que coinciden se guardan al momento, con una sola se espera 20 min, y nunca reemplaza un resultado guardado.
+- **Historial:** todo 2026 cargado y comparado entre fuentes (Honduras: DataLoto, Resultados Loterías, magayo y Bolita Sabia; El Salvador: API oficial de loto.sv, DataLoto SV, Resultados Loterías y magayo). Donde no coincidían se usó el dato que confirmaba una tercera fuente. La API oficial de El Salvador devuelve `null` cuando sale el **00**, igual que un sorteo sin publicar: la carga automática lo toma como 00 cuando ya se publicó un sorteo posterior. El 16 de diciembre a las 6 PM la oficial dice 73 y magayo 45: se usó la oficial.
+- **Carga automática:** Edge Function `supabase/functions/sync-region` cada 5 min (job `sync-region` de pg_cron). Fuentes que responden desde Supabase: El Salvador → API oficial + magayo; Honduras → DataLoto + Bolita Sabia + magayo (loto.hn y otras bloquean a los servidores). Misma regla: 2 fuentes que coinciden se guardan al momento, con una sola se espera 20 min, y nunca reemplaza un resultado guardado.
 - **En Hoy:** los resultados de Honduras y El Salvador salen debajo de la cadena del día **solo como información** (`renderInformativos`); no entran en los pronósticos de Nicaragua, Costa Rica ni Papa.
 - **Tablas:** `region_resultados` (país `HN`/`SV`, hora, fecha, número) y `region_sync_log`. Escritura manual con las funciones `guardar_resultado_region` y `borrar_resultado_region` (piden el PIN).
 
@@ -92,10 +94,10 @@ Pestaña **Otros**: La Diaria de Loto **Honduras** (11 AM, 3 PM y 9 PM) y **El S
 Sale en la cadena de **Hoy**; sus estadísticas y resultados están en la pestaña **Otros**. **No es un juego de la JPS.**
 
 - **Solo recibe (`soloRecibe`):** se pronostica con las jaladeras de los sorteos anteriores del día (Nicaragua, Costa Rica y la misma Papa), pero sus resultados **no cuentan** para los pronósticos, aciertos ni estadísticas de los demás.
-- **Horarios:** 11:30 AM y 4 PM todos los días; 10 PM solo viernes y sábado (`REGION.PC` en `js/logic.js`).
-- **Fuentes:** loteriascostarica.com y resultadosloterias.net (no hay página oficial). El de las 10 PM solo lo publica la segunda.
-- **Historial 2026:** 807 resultados comparados entre las dos páginas (688 iguales). Donde no coinciden (13 ene, 21 y 22 abr y 7 ago) se dejó en blanco; el 23 dic 11:30 AM fue 49, confirmado por el grupo.
-- **Carga automática:** `sync-region`, código `PC`. Las dos páginas a veces rechazan al servidor (HTTP 403, igual que DataLoto); si falta un resultado, la app muestra los enlaces para registrarlo a mano.
+- **Horarios:** 11:30 AM y 4 PM todos los días, menos el 1 de enero y el 25 de diciembre. El de las 10 PM (viernes y sábado) se quitó el 28 dic 2026 a pedido del grupo: sus resultados viejos siguen en la base, pero la app no los muestra ni los cuenta.
+- **Fuentes:** loteriascostarica.com y resultadosloterias.net (no hay página oficial).
+- **Historial 2026:** los resultados se compararon entre las dos páginas. Donde no coinciden (13 ene, 21 y 22 abr y 7 ago) se dejó en blanco; el 23 dic 11:30 AM fue 49, confirmado por el grupo.
+- **Carga automática:** `sync-region`, código `PC`. Las dos páginas casi siempre rechazan al servidor (HTTP 403); si falta un resultado, la app muestra los enlaces para registrarlo a mano.
 
 ## 🎟️ Lotto (Costa Rica)
 
@@ -116,6 +118,30 @@ Pestaña **Lotto**: el Lotto de la JPS (5 números del 00 al 40, con Revancha), 
 - **Fuentes:** API oficial de la JPS (`integration.jps.go.cr/api/App/lotto/...`) y Lotería y Pirámides. El historial 2025–2026 (304 sorteos) coincide entre las dos en los 10 números y su orden.
 - **Carga automática:** Edge Function `supabase/functions/sync-lotto` cada 10 min en la noche de cada sorteo (job `sync-lotto`). Si las 2 fuentes coinciden, guarda al momento; con una sola espera 20 min. Después congela las sugerencias del sorteo siguiente. `js/lotto.js` se copia igual en `supabase/functions/sync-lotto/lotto.js`; si cambias uno, copia el otro.
 - **Tablas:** `lotto_resultados`, `lotto_sugerencias` y `lotto_sync_log`. Escritura manual con `guardar_resultado_lotto` y `borrar_resultado_lotto` (piden el PIN).
+
+## 🐒 3 Monazos (Costa Rica)
+
+Pestaña **Monazos**: 3 números del 0 al 9 de la JPS, todos los días a las 12:55, 4:30 y 7:30 p. m.
+
+- **Modalidades y premios** (reglamento de la JPS, por cada colón apostado; de ₡100 a ₡50 000):
+
+| Modalidad | Paga | Gana | Vuelve de cada ₡100 |
+|---|---|---|---|
+| Orden + 2 últimos | 500× en orden, 15× si solo pegan los 2 últimos | 1 en 100 | ₡63,5 |
+| Orden | 650× | 1 en 1000 | ₡65 |
+| Orden + desorden | 500× en orden, 25× en otro orden | 1 en 167 | ₡62,5 |
+| Desorden | 100× en cualquier orden | 1 en 167 | ₡60 |
+
+- **Jugadas:** 3 por modalidad para el siguiente sorteo, congeladas en el servidor en cuanto se publica el resultado anterior. Después se comparan con lo que salió.
+- **Arma la tuya:** genera 6 números al azar para escoger uno, o se arma con flechas o escribiéndolo. Muestra costo, premios, probabilidad (1 sorteo, 1 día, 1 semana o 1 mes) y cómo le ha ido a ese número en 2026.
+- **Algoritmo** (`comite` en `js/monazos.js`): 27 estrategias, más 2 por cada jaladera del grupo (hoy 31), compiten entre sí y contra el azar puro. En cada sorteo apuestan solo con lo anterior; la que acierta más gana peso. El *capital* dice cuánto habría multiplicado lo apostado en un juego justo, y solo si pasa de 20 se considera señal (por suerte ocurre menos de 1 vez en 20).
+  - Con los 6726 sorteos desde 2019 el capital es 0,29 (máximo 1,10) y el azar tiene el 96 % del peso: **ninguna estrategia le gana al azar**. Tampoco dio nada ninguna de 61 pruebas de aleatoriedad.
+  - En simulaciones detecta un juego cargado casi siempre (59 de 60) y se equivoca con azar puro en 3 de 160.
+  - Prueba con todo 2026 (`MZ_PRUEBA` en `js/app.js`): 3192 jugadas por modalidad, con los mismos premios que el azar.
+- **Estadísticas y Resultados:** desde enero de 2026, por horario y periodo. La base guarda todos los sorteos desde el primero (2 oct 2019).
+- **Carga automática:** Edge Function `supabase/functions/sync-monazos` cada 5 min (job `sync-monazos`). La API oficial (`integration.jps.go.cr/api/App/tresmonazos/...`) se guarda al momento y corrige lo registrado a mano; LotteryFool es el respaldo, con 20 min de espera. Si faltan sorteos viejos los recupera sola. Los sorteos #125, #202 y #1645 no existen.
+- `js/monazos.js` y `js/calendario.js` se copian iguales en `supabase/functions/sync-monazos/`; si cambias uno, copia el otro.
+- **Tablas:** `monazos_resultados`, `monazos_sugerencias` y `monazos_sync_log`. Escritura manual con `guardar_resultado_monazos` y `borrar_resultado_monazos` (piden el PIN).
 
 ## Importar la lista de jaladeras (Excel)
 
@@ -140,13 +166,15 @@ js/app.js           Pantallas e interacción
 js/logic.js         Lógica del pronóstico (sin dependencias)
 js/gordo.js         Estadística y predicción del Gordo Navideño (sin dependencias)
 js/lotto.js         Estadística, sugerencias y pruebas del Lotto (sin dependencias)
+js/monazos.js       Reglas, algoritmo y estadística de 3 Monazos (sin dependencias)
+js/calendario.js    Días sin sorteo de la JPS
 js/compartir.js     Mensajes para compartir por WhatsApp
 js/store.js         Datos: Supabase o modo local
 js/excel.js         Lector de Excel
 js/config.js        URL y llave pública de Supabase
 tests/              Pruebas automáticas (y una copia fija del historial de 2026)
 supabase/schema.sql Esquema de la base de datos (tablas, RLS, funciones con PIN y cron)
-supabase/functions/ Edge Functions: carga automática (sync-resultados, sync-region y sync-lotto) e IA del Gordo (gordo-ia)
+supabase/functions/ Edge Functions: carga automática (sync-resultados, sync-region, sync-lotto y sync-monazos) e IA del Gordo (gordo-ia)
 ```
 
 Sin build: son archivos estáticos. Al publicar cambios, sube la versión `?v=` de los `import` y de `index.html` (todos iguales) para que nadie quede con archivos viejos en caché. Las librerías (supabase-js, SheetJS, canvas-confetti) se cargan desde CDN.
@@ -167,7 +195,7 @@ Con Node 22 o más nuevo, sin instalar nada:
 npm test
 ```
 
-Comprueban, con una copia fija del historial de 2026, que los aciertos y pronósticos ya calculados no cambien; que Papa Caliente, Honduras y El Salvador no influyan donde no deben; las reglas de la cadena; los lectores de páginas; el Lotto; los mensajes de WhatsApp, y descuidos al publicar (versiones `?v=`, copias del servidor y horarios). **Correrlas antes de publicar.**
+Comprueban, con una copia fija del historial de 2026, que los aciertos y pronósticos ya calculados no cambien; que Papa Caliente, Honduras y El Salvador no influyan donde no deben; las reglas de la cadena; los lectores de páginas; el calendario de la JPS; el Lotto; los premios y el algoritmo de 3 Monazos; los mensajes de WhatsApp, y descuidos al publicar (versiones `?v=`, copias del servidor y horarios). **Correrlas antes de publicar.**
 
 Si una regla se cambia a propósito, `npm run test:actualizar` muestra qué aciertos y pronósticos cambian y los guarda como los nuevos esperados.
 

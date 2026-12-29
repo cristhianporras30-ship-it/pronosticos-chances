@@ -1,6 +1,6 @@
 // Mensajes para compartir por WhatsApp. Solo arma texto con los datos que recibe: la app calcula el pronóstico
 // y los aciertos, así el mensaje dice lo mismo que la pantalla.
-import { fmtFecha, fmtHora } from './logic.js?v=20261223h';
+import { fmtFecha, fmtHora } from './logic.js?v=20261228a';
 
 /** Quita los signos que WhatsApp usa para dar formato, por si un alias los trae. */
 const limpio = (s) => String(s).replace(/[*_~`]/g, '').trim();
@@ -57,4 +57,11 @@ export function textoResultados({ titulo, fecha, filas, informativos = [], jalad
   if (filas.some((x) => x.aciertos?.length)) t.push('', varias ? '✅ = estaba en esa jaladera' : `✅ = estaba en la jaladera ${limpio(jaladeras[0]).replace(/^jaladera\s+/i, '')}`);
   if (informativos.length) t.push('', '*Honduras y El Salvador*', ...informativos.map(linea));
   return conEnlace(t, enlace);
+}
+
+/** Jugadas de 3 Monazos para un sorteo: `jugadas` = ['913', …]. */
+export function textoMonazos({ fecha, hora, modo, jugadas }) {
+  const varias = jugadas.length > 1;
+  return [`🐒 *3 Monazos ${fmtHora(hora)}*`, fmtFecha(fecha, true), '', ...jugadas.map((n, i) => `${varias ? `${i + 1}) ` : ''}*${[...n].join(' - ')}*`),
+    '', `Modalidad: ${modo}`, '', '_Es una guía para divertirse: el sorteo es al azar._ 🍀'].join('\n');
 }

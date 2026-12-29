@@ -281,12 +281,12 @@ create index if not exists sync_log_created_idx on public.sync_log (created_at d
 alter table public.sync_log enable row level security;
 create policy "lectura publica sync_log" on public.sync_log for select to anon, authenticated using (true);
 
--- Programación: cada 10 min de 11:00 a 22:59 hora CR/NI (UTC-6) = 17:00–04:59 UTC
+-- Programación: cada 5 min de 11:00 a 22:59 hora CR/NI (UTC-6) = 17:00–04:59 UTC
 create extension if not exists pg_net;
 create extension if not exists pg_cron;
 select cron.schedule(
   'sync-resultados',
-  '*/10 17-23,0-4 * * *',
+  '*/5 17-23,0-4 * * *',
   $$ select net.http_post(
        url := 'https://<PROYECTO>.supabase.co/functions/v1/sync-resultados',
        headers := '{"Content-Type":"application/json","apikey":"<PUBLISHABLE_KEY>"}'::jsonb,
@@ -393,7 +393,7 @@ create table if not exists public.region_resultados (
   created_at timestamptz not null default now(),
   unique (pais, hora, fecha),
   check ((pais = 'HN' and hora in ('11:00', '15:00', '21:00')) or (pais = 'SV' and (hora in ('11:00', '21:00') or (hora = '18:00' and fecha >= '2026-08-24'))) -- 6 PM: desde el 24 ago 2026
-    or (pais = 'PC' and (hora in ('11:30', '16:00') or (hora = '22:00' and extract(dow from fecha) in (5, 6)))))
+    or (pais = 'PC' and (hora in ('11:30', '16:00') or (hora = '22:00' and fecha < '2026-12-28' and extract(dow from fecha) in (5, 6))))) -- el de las 10 PM se quitó: quedan los viejos y la app no los muestra
 );
 create index if not exists region_resultados_fecha_idx on public.region_resultados (fecha);
 alter table public.region_resultados enable row level security;
@@ -440,10 +440,10 @@ grant execute on function public.guardar_resultado_region(text, text, text, date
 
 alter publication supabase_realtime add table public.region_resultados;
 
--- Carga automática (supabase/functions/sync-region): cada 10 min, 5 min después de la de CR/Nica
+-- Carga automática (supabase/functions/sync-region): cada 5 min, 2 min después de la de CR/Nica
 select cron.schedule(
   'sync-region',
-  '5-55/10 17-23,0-4 * * *',
+  '2-57/5 17-23,0-4 * * *',
   $$ select net.http_post(
        url := 'https://<PROYECTO>.supabase.co/functions/v1/sync-region',
        headers := '{"Content-Type":"application/json","apikey":"<PUBLISHABLE_KEY>"}'::jsonb,
@@ -541,6 +541,87 @@ select cron.schedule(
      ); $$
 );
 -- El historial 2025-2026 se cargó aparte (API de la JPS comparada sorteo por sorteo con Lotería y Pirámides).
+
+-- =====================================================================
+--  3 Monazos (JPS, Costa Rica) · 3 números del 0 al 9, tres sorteos por día
+-- =====================================================================
+create table if not exists public.monazos_resultados (
+  fecha      date not null,
+  hora       text not null check (hora in ('12:55', '16:30', '19:30')),
+  numero     text not null check (numero ~ '^[0-9]{3}$'),
+  sorteo     int unique check (sorteo > 0),   -- número oficial; vacío si se registró a mano o vino de LotteryFool
+  autor      text check (autor is null or length(autor) <= 60),
+  created_at timestamptz not null default now(),
+  primary key (fecha, hora)
+);
+alter table public.monazos_resultados enable row level security;
+create policy "lectura publica monazos_resultados" on public.monazos_resultados for select to anon, authenticated using (true);
+
+-- Las 3 jugadas sugeridas por modalidad, congeladas antes de cada sorteo (las escribe sync-monazos con la service role)
+create table if not exists public.monazos_sugerencias (
+  fecha      date not null,
+  hora       text not null check (hora in ('12:55', '16:30', '19:30')),
+  jugadas    jsonb not null,
+  modelo     jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  primary key (fecha, hora)
+);
+alter table public.monazos_sugerencias enable row level security;
+create policy "lectura publica monazos_sugerencias" on public.monazos_sugerencias for select to anon, authenticated using (true);
+
+create table if not exists public.monazos_sync_log (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  insertados int not null default 0,
+  detalle jsonb not null default '{}'::jsonb,
+  errores jsonb not null default '[]'::jsonb
+);
+create index if not exists monazos_sync_log_created_at on public.monazos_sync_log (created_at desc);
+alter table public.monazos_sync_log enable row level security;
+create policy "lectura publica monazos_sync_log" on public.monazos_sync_log for select to anon, authenticated using (true);
+
+revoke insert, update, delete, truncate on public.monazos_resultados, public.monazos_sugerencias, public.monazos_sync_log from anon, authenticated;
+
+create or replace function public.guardar_resultado_monazos(p_pin text, p_fecha date, p_hora text, p_numero text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r public.monazos_resultados; e text := privado.revisar_pin(p_pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  -- sin número de sorteo: así la carga automática lo vuelve a comparar con el dato oficial
+  insert into public.monazos_resultados (fecha, hora, numero, autor) values (p_fecha, p_hora, p_numero, 'Manual')
+  on conflict (fecha, hora) do update set numero = excluded.numero, sorteo = null, autor = excluded.autor, created_at = now()
+  returning * into r;
+  return jsonb_build_object('ok', true, 'data', to_jsonb(r));
+exception when check_violation then
+  return jsonb_build_object('error', 'Escribe los 3 números (000 a 999) y un horario válido');
+end; $$;
+
+create or replace function public.borrar_resultado_monazos(p_pin text, p_fecha date, p_hora text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e text := privado.revisar_pin(p_pin);
+begin
+  if e is not null then return jsonb_build_object('error', e); end if;
+  delete from public.monazos_resultados where fecha = p_fecha and hora = p_hora;
+  return jsonb_build_object('ok', true);
+end; $$;
+
+revoke execute on function public.guardar_resultado_monazos(text, date, text, text), public.borrar_resultado_monazos(text, date, text) from public;
+grant execute on function public.guardar_resultado_monazos(text, date, text, text), public.borrar_resultado_monazos(text, date, text) to anon, authenticated;
+
+alter publication supabase_realtime add table public.monazos_resultados, public.monazos_sugerencias;
+
+-- Carga automática (supabase/functions/sync-monazos): cada 5 min desde las 12:04 PM hasta las 10:59 PM de Costa Rica.
+-- El historial desde 2019 lo llena la misma función: recupera sola los sorteos que falten (500 por revisión).
+select cron.schedule(
+  'sync-monazos',
+  '4-59/5 18-23,0-4 * * *',
+  $$ select net.http_post(
+       url := 'https://<PROYECTO>.supabase.co/functions/v1/sync-monazos',
+       headers := '{"Content-Type":"application/json","apikey":"<PUBLISHABLE_KEY>"}'::jsonb,
+       body := '{}'::jsonb,
+       timeout_milliseconds := 60000
+     ); $$
+);
 
 -- ============ Varias jaladeras ============
 create or replace function privado.jaladera_valida(p_datos jsonb)

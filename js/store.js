@@ -1,6 +1,6 @@
 // Capa de datos: Supabase (compartido) o localStorage (modo local / demo).
-import { CONFIG } from './config.js?v=20261223h';
-import { normHora } from './logic.js?v=20261223h';
+import { CONFIG } from './config.js?v=20261228a';
+import { normHora } from './logic.js?v=20261228a';
 
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
 
@@ -197,11 +197,43 @@ class SupaStore {
   }
   borrarResultadoLotto(pin, sorteo) { return this._rpc('borrar_resultado_lotto', { p_pin: pin, p_sorteo: sorteo }); }
 
+  /** 3 Monazos desde enero de 2026, las jugadas sugeridas antes de cada sorteo (últimos 100 días) y la última revisión. */
+  async cargarMonazos() {
+    const sorteos = [], paso = 1000;
+    for (let desde = 0; ; desde += paso) {
+      const { data, error } = await this.sb.from('monazos_resultados').select('sorteo,fecha,hora,numero').gte('fecha', '2026-01-01')
+        .order('fecha').order('hora').range(desde, desde + paso - 1);
+      if (error) throw this._err(error);
+      sorteos.push(...data);
+      if (data.length < paso) break;
+    }
+    const nuevas = (columnas, n) => this.sb.from('monazos_sugerencias').select(columnas).order('fecha', { ascending: false }).order('hora', { ascending: false }).limit(n);
+    const [{ data: sug, error: e2 }, { data: mod }, { data: log }] = await Promise.all([
+      nuevas('fecha,hora,jugadas', 300), nuevas('modelo', 1),
+      this.sb.from('monazos_sync_log').select('*').order('created_at', { ascending: false }).limit(1),
+    ]);
+    if (e2) throw this._err(e2);
+    return { sorteos, sugerencias: sug.reverse(), modelo: mod?.[0]?.modelo || null, sync: log?.[0] || null };
+  }
+  async sincronizarMonazos() {
+    const r = await fetch(`${CONFIG.supabaseUrl}/functions/v1/sync-monazos`, {
+      method: 'POST',
+      headers: { apikey: CONFIG.supabaseKey, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || `No se pudo revisar (HTTP ${r.status})`);
+    return j;
+  }
+  guardarResultadoMonazos(pin, { fecha, hora, numero }) {
+    return this._rpc('guardar_resultado_monazos', { p_pin: pin, p_fecha: fecha, p_hora: hora, p_numero: numero });
+  }
+
   suscribir(cb) {
     let t;
     const aviso = () => { clearTimeout(t); t = setTimeout(cb, 250); };
     const ch = this.sb.channel('cambios');
-    for (const table of ['resultados', 'sorteos', 'jaladera_listas', 'region_resultados', 'lotto_resultados', 'lotto_sugerencias']) {
+    for (const table of ['resultados', 'sorteos', 'jaladera_listas', 'region_resultados', 'lotto_resultados', 'lotto_sugerencias', 'monazos_resultados', 'monazos_sugerencias']) {
       ch.on('postgres_changes', { event: '*', schema: 'public', table }, aviso);
     }
     ch.subscribe();
@@ -287,6 +319,9 @@ class LocalStore {
   async sincronizarLotto() { throw new Error('La carga automática solo funciona en modo nube'); }
   async guardarResultadoLotto() { throw new Error('El Lotto solo está disponible en modo nube'); }
   async borrarResultadoLotto() { throw new Error('El Lotto solo está disponible en modo nube'); }
+  async cargarMonazos() { return { sorteos: [], sugerencias: [], modelo: null, sync: null, soloNube: true }; }
+  async sincronizarMonazos() { throw new Error('La carga automática solo funciona en modo nube'); }
+  async guardarResultadoMonazos() { throw new Error('3 Monazos solo está disponible en modo nube'); }
   suscribir(cb) {
     const h = (e) => { if (e.key === LS_KEY) { try { this.d = JSON.parse(e.newValue); } catch { /* */ } cb(); } };
     addEventListener('storage', h);

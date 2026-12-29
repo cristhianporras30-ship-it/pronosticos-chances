@@ -1,9 +1,11 @@
-import { crearStore, PinError } from './store.js?v=20261223h';
-import * as L from './logic.js?v=20261223h';
-import { leerArchivoJaladeras } from './excel.js?v=20261223h';
-import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261223h';
-import * as Lt from './lotto.js?v=20261223h';
-import * as W from './compartir.js?v=20261223h';
+import { crearStore, PinError } from './store.js?v=20261228a';
+import * as L from './logic.js?v=20261228a';
+import { leerArchivoJaladeras } from './excel.js?v=20261228a';
+import { analizarGordo, GORDO_2026 } from './gordo.js?v=20261228a';
+import * as Lt from './lotto.js?v=20261228a';
+import * as Mz from './monazos.js?v=20261228a';
+import { juegaJPS } from './calendario.js?v=20261228a';
+import * as W from './compartir.js?v=20261228a';
 
 // ================================================================ Utilidades
 const $ = (s, r = document) => r.querySelector(s);
@@ -14,6 +16,8 @@ const CANCEL = Symbol('cancel');
 const P = {
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
   cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -52,7 +56,7 @@ const pref = {
 // La pestaña del Gordo Navideño solo se usa en diciembre, antes del sorteo. Para volver a mostrarla:
 // poner esto en true, agregar su botón en index.html y actualizar GORDO_2026 en gordo.js.
 const GORDO_ACTIVO = false;
-const VISTAS = ['hoy', 'region', 'lotto', ...(GORDO_ACTIVO ? ['gordo'] : []), 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
+const VISTAS = ['hoy', 'region', 'lotto', 'monazos', ...(GORDO_ACTIVO ? ['gordo'] : []), 'historial', 'estadisticas', 'jaladeras', 'ajustes'];
 const vistaHash = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'hoy'; };
 
 const state = {
@@ -85,6 +89,12 @@ const state = {
     sub: 'sugerencias', detalle: false, verReg: 3, tombola: 'lotto', periodo: '2026', ver: 20,
     jugada: (() => { try { const j = JSON.parse(pref.get('lottoJugada') || '[]'); return Array.isArray(j) ? j.filter((n) => Number.isInteger(n) && n >= 0 && n <= 40).slice(0, 5) : []; } catch { return []; } })(),
   },
+  // 3 Monazos (JPS)
+  monazos: {
+    sorteos: null, sugerencias: [], modelo: null, sync: null, soloNube: false, err: null, sincronizando: false, cache: {},
+    sub: 'jugadas', modo: Mz.MODOS[pref.get('mzModo')] ? pref.get('mzModo') : 'final', detalle: false, verReg: 6, ver: 15, rango: 0, hora: '',
+    jugada: /^\d{3}$/.test(pref.get('mzJugada') || '') ? pref.get('mzJugada') : '', lote: [], gira: false, monto: 100, cant: 1,
+  },
 };
 let store;
 const view = $('#view');
@@ -92,10 +102,11 @@ const view = $('#view');
 // ================================================================ Datos
 async function recargar() {
   try {
-    const [d, sync, reg, lot] = await Promise.all([
+    const [d, sync, reg, lot, mon] = await Promise.all([
       store.cargarTodo(), store.ultimaSync().catch(() => state.sync),
       store.cargarRegion().catch((e) => { state.region.err = e.message; return null; }),
       store.cargarLotto().catch((e) => { state.lotto.err = e.message; return null; }),
+      store.cargarMonazos().catch((e) => { state.monazos.err = e.message; return null; }),
     ]);
     state.sync = sync;
     state.sorteos = d.sorteos;
@@ -112,6 +123,7 @@ async function recargar() {
       T.sorteos = lot.sorteos.map((x) => ({ ...x, numeros: x.numeros.map(Number), revancha: x.revancha ? x.revancha.map(Number) : null }));
       T.sugerencias = lot.sugerencias || []; T.sync = lot.sync; T.soloNube = !!lot.soloNube; T.err = null; T.cache = {};
     }
+    if (mon) Object.assign(state.monazos, { soloNube: false, ...mon, err: null, cache: {} });
     state.error = null;
   } catch (e) {
     console.error(e);
@@ -171,7 +183,7 @@ function render() {
   let html;
   if (state.cargando) html = renderCargando();
   else if (state.error) html = renderError();
-  else html = { hoy: renderHoy, region: renderRegion, lotto: renderLotto, gordo: renderGordo, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
+  else html = { hoy: renderHoy, region: renderRegion, lotto: renderLotto, monazos: renderMonazos, gordo: renderGordo, historial: renderHistorial, estadisticas: renderStats, jaladeras: renderJaladeras, ajustes: renderAjustes }[state.view]();
   view.innerHTML = html;
 
   if (keep) {
@@ -328,7 +340,7 @@ const corto = (pais) => CORTOS[pais] || pais;
 const PAGINAS = {
   'Papa Caliente': [['LoteriasCostaRica', 'https://loteriascostarica.com/'], ['ResultadosLoterias', 'https://resultadosloterias.net/resultados-loteria-la-papa/']],
   'Costa Rica': [['JPS', 'https://www.jps.go.cr/resultados/nuevos-tiempos-reventados']],
-  Nicaragua: [['Lotería y Pirámides', 'https://loteriaypiramides.com/nicaragua/loto-diaria']],
+  Nicaragua: [['LotteryFool', 'https://www.lotteryfool.com/result/nicaragua-loto-diaria'], ['TiemposHoy', 'https://tiemposhoy.com/']],
   Honduras: [['Bolita Sabia', 'https://bolitasabia.com/']],
   'El Salvador': [['Loto El Salvador', 'https://loto.sv/']],
 };
@@ -768,6 +780,7 @@ function renderHistorial() {
   const cell = (d, s, first) => {
     const r = resDe(d, s.id);
     const g = first ? ' class="g-start"' : '';
+    if (!r && !L.juegaEn(s, d)) return `<td${g}><span class="hcell sin" data-tip="Ese día no hubo sorteo">—</span></td>`;
     if (!r) return `<td${g}><button class="hcell empty" data-act="irA" data-f="${d}" data-id="${s.id}" aria-label="Registrar ${esc(s.pais)} ${L.fmtHora(s.hora)} del ${d}">·</button></td>`;
     const ev = state.ev.get(r.id);
     const tip = `<b>${r.numero}</b> · ${esc(s.pais)} ${L.fmtHora(s.hora)}<br>${ev ? (ev.acierto ? `Estaba en la lista${ev.count > 1 ? ` (×${ev.count})` : ''}` : 'No estaba en la lista') : 'Sin pronóstico'}${origen(r) ? `<br>${esc(origen(r))}` : ''}`;
@@ -960,7 +973,7 @@ function renderRegion() {
     const on = r.cod === R.cod;
     return `<button class="reg-pais${on ? ' on' : ''}" style="--c:${r.color}" data-act="regPais" data-v="${r.cod}" role="tab" aria-selected="${on}">
       <span class="rp-cod">${r.cod}</span>
-      <span class="rp-txt"><b>${r.nombre}</b><small>${r.horas.map((h) => `${L.fmtHora(h)}${r.dias?.[h] ? ' (vie-sáb)' : ''}`).join(' · ')}</small></span>
+      <span class="rp-txt"><b>${r.nombre}</b><small>${r.horas.map((h) => L.fmtHora(h)).join(' · ')}</small></span>
       ${ult ? `<span class="rp-ult" data-tip="Último: ${L.fmtHora(ult.sorteo_id.slice(3))} · ${L.fmtFecha(ult.fecha)}">${ball(ult.numero, 'sm', '', `--c:${r.color}`)}</span>` : ''}
     </button>`;
   }).join('');
@@ -1109,9 +1122,9 @@ function renderRegionStats(ctx) {
     <div class="card metodo">
       <h3>${I('info')} De dónde salen los datos</h3>
       <ul>
-        ${ctx.cod === 'PC' ? `<li><b>Resultados:</b> Papa Caliente juega a las 11:30 AM y 4 PM todos los días, y a las 10 PM los viernes y sábados. <b>No es un juego de la JPS</b> y no hay página oficial:
-          la app los busca cada 10 minutos en loteriascostarica.com y resultadosloterias.net, pero esas páginas a veces rechazan la consulta automática; si falta alguno, se registra a mano. El de las 10 PM solo lo publica una página.</li>
-        <li><b>Historial:</b> todo 2026, comparado día por día entre las dos páginas. Los pocos resultados en que no coinciden se dejaron en blanco; si sabes cuál salió, puedes registrarlo a mano.</li>` : `<li><b>Resultados:</b> La Diaria de Loto ${esc(nombre)}${ctx.cod === 'SV' ? ' (sorteos de 11 AM y 9 PM)' : ' (11 AM, 3 PM y 9 PM)'}. Se cargan solos cada 10 minutos cuando dos páginas coinciden
+        ${ctx.cod === 'PC' ? `<li><b>Resultados:</b> Papa Caliente juega a las 11:30 AM y 4 PM todos los días, menos el 1 de enero y el 25 de diciembre. <b>No es un juego de la JPS</b> y no hay página oficial:
+          la app los busca cada 5 minutos en loteriascostarica.com y resultadosloterias.net, pero esas páginas casi siempre rechazan la consulta automática; si falta alguno, se registra a mano.</li>
+        <li><b>Historial:</b> todo 2026, comparado día por día entre las dos páginas. Los pocos resultados en que no coinciden se dejaron en blanco; si sabes cuál salió, puedes registrarlo a mano.</li>` : `<li><b>Resultados:</b> La Diaria de Loto ${esc(nombre)}${ctx.cod === 'SV' ? ' (sorteos de 11 AM y 9 PM)' : ' (11 AM, 3 PM y 9 PM)'}. Se cargan solos cada 5 minutos cuando dos páginas coinciden
           (${ctx.cod === 'SV' ? 'la página oficial de Loto El Salvador y magayo' : 'DataLoto, Bolita Sabia y magayo'}); con una sola fuente se espera 20 minutos.</li>
         <li><b>Historial:</b> todo 2026, comparado entre dos o tres páginas antes de cargarlo; donde no coincidían se usó el dato que confirmaba una tercera${ctx.cod === 'SV' ? ' o la página oficial. El sorteo de las 6 PM existe desde el 24 de agosto de 2026' : ''}.</li>`}
         <li><b>Pronóstico:</b> la jaladera que tengas elegida y el mismo modelo del grupo, entrenados solo con los resultados de ${esc(nombre)}.</li>
@@ -1257,7 +1270,10 @@ function lottoPeriodo() {
 }
 
 function htmlCuentaLotto() {
-  const ms = msSorteoLotto(lottoProx().fecha) - Date.now();
+  return cajasCuenta(msSorteoLotto(lottoProx().fecha) - Date.now());
+}
+/** Cuenta regresiva en días, horas y minutos. */
+function cajasCuenta(ms) {
   if (ms <= 0) return `<div class="cd-done">${I('clock')} Se está jugando o ya se jugó: los resultados se cargan solos.</div>`;
   const d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4);
   const u = (v, t) => `<div class="cd-u"><b>${String(v).padStart(2, '0')}</b><span>${t}</span></div>`;
@@ -1677,6 +1693,366 @@ function modalLotto() {
   });
 }
 
+// ================================================================ Vista: 3 MONAZOS (JPS)
+const MZ_COL = '#a3e635';
+const bolasMz = (n, size = 'sm', extra = '') => [...n].map((d) => ball(d, size, extra, `--c:${MZ_COL}`)).join('');
+const claveMz = (s) => `${s.fecha}|${s.hora}`;
+const cuandoMz = (s) => `${L.relDia(s.fecha) || L.fmtFecha(s.fecha)} · ${L.fmtHora(s.hora)}`;
+const mzProx = () => Mz.proximoSorteo(Date.now(), juegaJPS);
+const veces = (n) => `${n} ${n === 1 ? 'vez' : 'veces'}`;
+/** Prueba hecha una vez con todo 2026: 3 jugadas por sorteo calculadas solo con los sorteos anteriores. `vuelve` = por cada ₡100. */
+const MZ_PRUEBA = {
+  sorteos: 1064, jugadas: 3192, hasta: '28 de diciembre de 2026',
+  modos: { final: { premios: 37, azar: 31.9, vuelve: 48 }, orden: { premios: 2, azar: 3.2, vuelve: 41 }, combo: { premios: 23, azar: 19.2, vuelve: 48 }, desorden: { premios: 23, azar: 19.2, vuelve: 72 } },
+};
+
+function mzCache(k, fn) { const c = state.monazos.cache; if (!(k in c)) c[k] = fn(); return c[k]; }
+/** Sugerencias guardadas en el servidor antes de cada sorteo, junto con lo que salió (de la más nueva a la más vieja). */
+const mzRegistro = () => mzCache('reg', () => {
+  const T = state.monazos, idx = new Map(T.sorteos.map((s) => [claveMz(s), s]));
+  return T.sugerencias.filter((g) => idx.has(claveMz(g))).map((g) => ({ g, s: idx.get(claveMz(g)) })).reverse();
+});
+function guardarJugadaMz(n) {
+  state.monazos.jugada = n; pref.set('mzJugada', n);
+  const campo = $('#mzNum'); if (campo) campo.value = n; // render() conserva lo escrito si el campo está activo
+}
+function htmlCuentaMz() { const p = mzProx(); return cajasCuenta(Date.parse(`${p.fecha}T${p.hora}:00-06:00`) - Date.now()); }
+
+function renderMonazos() {
+  const T = state.monazos;
+  const head = `<div class="page-head"><div><h1>3 Monazos</h1>
+    <p>JPS · todos los días a las 12:55, 4:30 y 7:30 p. m. · 3 números del 0 al 9.</p></div></div>`;
+  if (T.soloNube) return head + `<div class="empty">${I('info')}<strong>Disponible solo en modo nube</strong><p>Los resultados de 3 Monazos se cargan desde el servidor.</p></div>`;
+  if (!T.sorteos?.length) {
+    return head + (T.err ? `<div class="empty">${I('alert')}<strong>No se pudieron cargar los sorteos</strong><p>${esc(T.err)}</p><button class="btn btn-primary" data-act="reintentar">Reintentar</button></div>`
+      : `<div class="empty">${I('ticket')}<strong>Todavía no hay sorteos</strong></div>`);
+  }
+  const prox = mzProx(), u = T.sync;
+  const subs = [['jugadas', 'Jugadas', 'spark'], ['armar', 'Arma la tuya', 'target'], ['estadisticas', 'Estadísticas', 'chart'], ['resultados', 'Resultados', 'cal']];
+  const body = { jugadas: renderMzJugadas, armar: renderMzArmar, estadisticas: renderMzStats, resultados: renderMzResultados }[T.sub]();
+  return `${head}
+  <section class="lotto-hero mz-hero">
+    <div class="lh-info">
+      <span class="eyebrow" style="color:${MZ_COL}">${I('ticket')} Próximo sorteo</span>
+      <h2>${L.fmtHora(prox.hora)} <span>· ${L.relDia(prox.fecha) || L.fmtFecha(prox.fecha, true)}</span></h2>
+      <div class="countdown" id="mzCuenta" data-k="${claveMz(prox)}" aria-live="off">${htmlCuentaMz()}</div>
+      <small class="faint">La venta cierra al menos 15 minutos antes del sorteo.</small>
+    </div>
+    <div class="lh-ult">
+      <span class="eyebrow">Últimos resultados</span>
+      ${T.sorteos.slice(-3).reverse().map((s) => `<div class="lh-fila"><span class="lh-tit">${L.fmtHora(s.hora)}<small>${L.relDia(s.fecha) || L.fmtFecha(s.fecha)}</small></span><div class="lh-balls">${bolasMz(s.numero, 'md')}</div></div>`).join('')}
+    </div>
+  </section>
+  <div class="reg-bar lotto-bar" style="--c:${MZ_COL}">
+    <div class="seg" role="group" aria-label="Sección">${subs.map(([v, t, ic]) => `<button class="${T.sub === v ? 'on' : ''}" data-act="mzSub" data-v="${v}">${I(ic)}<span>${t}</span></button>`).join('')}</div>
+    <span class="reg-sync"><span class="pulse-dot"></span><span>${u ? `Revisado ${haceCuanto(u.created_at)}` : 'Carga automática'}</span>
+      <button class="icon-btn icon-btn-sm" data-act="mzSync" aria-label="Buscar resultados ahora" data-tip="Buscar resultados ahora" ${T.sincronizando ? 'disabled' : ''}>${I('refresh', T.sincronizando ? 'spin' : '')}</button></span>
+  </div>
+  ${body}`;
+}
+
+/** Selector de modalidad: cómo se gana, cuánto paga y qué tan seguido. */
+function renderMzModos() {
+  const T = state.monazos;
+  return `<div class="mz-modos" role="radiogroup" aria-label="Modalidad">${Object.values(Mz.MODOS).map((m) => {
+    const on = T.modo === m.id, v = Mz.valor(m.id, '012');
+    return `<button class="mz-modo${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-act="mzModo" data-v="${m.id}">
+      <span class="mz-m-tit"><b>${m.corto}</b>${m.id === 'final' ? '<span class="badge gold">Gana más seguido</span>' : ''}</span>
+      <small>${m.como}</small>
+      <span class="mz-m-num"><span>Paga <b>${m.exacto}×</b>${m.parcial && m.parcial !== m.exacto ? ` o <b>${m.parcial}×</b>` : ''}</span><span>Gana <b>${unoEn(v.alguna)}</b></span></span>
+    </button>`;
+  }).join('')}</div>`;
+}
+/** Con qué gana una jugada en la modalidad elegida. */
+function pagosMz(modo, n) {
+  const m = Mz.MODOS[modo];
+  if (modo === 'desorden') return `<span>En cualquier orden: <b>${m.exacto}×</b></span>`;
+  return `<span>En orden: <b>${m.exacto}×</b></span>${modo === 'final' ? `<span>Termina en <b>${n.slice(1)}</b>: <b>${m.parcial}×</b></span>` : modo === 'combo' ? `<span>En otro orden: <b>${m.parcial}×</b></span>` : ''}`;
+}
+/** Botones para copiar y mandar por WhatsApp una o varias jugadas. */
+function botonesMz(jugadas) {
+  const p = mzProx(), texto = W.textoMonazos({ ...p, modo: Mz.MODOS[state.monazos.modo].corto, jugadas });
+  return `<div class="row mz-envio"><button class="btn btn-sm" data-act="lottoCopiar" data-texto="${esc(texto)}">${I('copy')} Copiar</button>
+    <a class="btn btn-sm btn-wa" href="${esc(W.urlWhatsApp(texto, esMovil()))}" target="_blank" rel="noopener">${I('share')} WhatsApp</a></div>`;
+}
+
+function renderMzJugadas() {
+  const T = state.monazos, modo = T.modo, prox = mzProx();
+  const g = T.sugerencias.find((s) => claveMz(s) === claveMz(prox)), m = T.modelo;
+  const c = Mz.cuentas({ modo, jugadas: 3 });
+  const reg = mzRegistro(), b = Mz.balance(reg.map(({ g: x, s }) => ({ modo, jugadas: x.jugadas[modo].map((j) => j.n), salio: s.numero })));
+  const ventaja = m && m.capital >= Mz.UMBRAL;
+  return `
+  <h3 class="mz-paso">Elige la modalidad</h3>
+  ${renderMzModos()}
+  ${g ? `<div class="sug-head">
+    <div><h3>3 jugadas para las ${L.fmtHora(prox.hora)}</h3><p class="muted">${L.relDia(prox.fecha) || L.fmtFecha(prox.fecha, true)} · ${Mz.MODOS[modo].nombre}</p></div>
+    ${botonesMz(g.jugadas[modo].map((j) => j.n))}
+  </div>
+  <div class="sug-grid">${g.jugadas[modo].map((j, i) => `
+    <div class="sug-card">
+      <div class="sug-top"><span class="sug-n">${i + 1}</span><b>Jugada ${i + 1}</b>
+        <button class="btn btn-sm btn-ghost" data-act="mzUsar" data-n="${j.n}" data-tip="Ver costo, premio e historial">${I('target')} Revisar</button></div>
+      <div class="sug-balls mz-grandes">${bolasMz(j.n, 'lg', 'gold')}</div>
+      <div class="sug-meta">${pagosMz(modo, j.n)}</div>
+    </div>`).join('')}
+  </div>` : `<div class="card"><div class="empty">${I('clock')}<strong>Falta poco para las jugadas de las ${L.fmtHora(prox.hora)}</strong>
+    <p>Se calculan cuando la JPS publica el resultado anterior, para tomarlo en cuenta. Mientras tanto puedes armar la tuya.</p>
+    <button class="btn btn-primary" data-act="mzSub" data-v="armar">Arma la tuya</button></div></div>`}
+
+  <div class="gordo-honest">${I(ventaja ? 'alert' : 'info')}<p>${ventaja
+    ? `<b>El algoritmo le está ganando al azar.</b> Por pura suerte eso pasa menos de 1 vez en 20: vale la pena vigilarlo, pero no es una garantía.`
+    : `<b>Siendo honestos:</b> ${m ? `el algoritmo revisó <b>${m.sorteos.toLocaleString('es-CR')} sorteos</b> con ${m.total} estrategias y ninguna le gana al azar. ` : ''}Son las mejor puntuadas, pero tienen casi la misma probabilidad que cualquier otra.`}
+    Entre las 3, la probabilidad de que alguna gane es <b>${pct(3 * c.alguna, 1)}</b>. Con ₡100 cada una cuestan ${colones(c.gasto)} y en promedio devuelven ${colones(Math.round(c.vuelve))}.</p></div>
+
+  <div class="card">
+    <h3>${I('lock')} Cómo les fue a las jugadas anteriores</h3>
+    <p class="sub">Lo que sugirió la app antes de cada sorteo, en la modalidad ${Mz.MODOS[modo].corto}, y lo que salió de verdad.</p>
+    ${reg.length ? `<div class="mz-reg">${reg.slice(0, T.verReg).map(({ g: x, s }) => `<div class="mz-reg-fila">
+        <span class="mz-cuando"><b>${L.fmtHora(s.hora)}</b><small>${L.relDia(s.fecha) || L.fmtFecha(s.fecha)}</small></span>
+        <span class="lh-balls">${bolasMz(s.numero, 'xs')}</span>
+        <span class="mz-chips">${x.jugadas[modo].map((j) => { const p = Mz.premio(modo, j.n, s.numero); return `<span class="mz-num${p ? ' ok' : ''}">${j.n}${p ? ` · ${p}×` : ''}</span>`; }).join('')}</span></div>`).join('')}</div>
+      <p class="nota"><b>${b.premios}</b> premio${b.premios === 1 ? '' : 's'} en ${b.compradas} jugadas (el azar daría ${dec1(b.esperados)}). Por cada ₡100 jugados volvieron <b>₡${Math.round((b.veces / b.compradas) * 100)}</b>.</p>
+      ${reg.length > T.verReg ? '<button class="btn btn-ghost btn-block" data-act="mzMasReg">Ver más sorteos</button>' : ''}`
+    : `<div class="empty">${I('clock')}<strong>Empieza con el próximo sorteo</strong><p>Después de cada uno verás aquí si alguna jugada ganó.</p></div>`}
+  </div>
+
+  <button class="btn btn-block lotto-mas" data-act="mzDetalle" aria-expanded="${T.detalle}">${I('chart')} ${T.detalle ? 'Ocultar' : 'Ver'} cómo funciona el algoritmo</button>
+  ${T.detalle ? htmlMzDetalle(m) : ''}`;
+}
+
+/** Parte técnica (se abre con un botón). */
+function htmlMzDetalle(m) {
+  const ini = m ? 0.5 / m.total : 0;
+  return `<div class="stats-grid">
+    <div class="card">
+      <h3>${I('spark')} El comité de estrategias</h3>
+      <p class="sub">Un algoritmo hecho para este juego, que tiene que demostrar que sirve.</p>
+      <ol class="pasos">
+        <li><b>${m ? m.total : 'Varias'} estrategias compiten:</b> números calientes, fríos y atrasados, por posición y por horario; los 2 últimos que más y menos salen; lo que suele seguir al sorteo anterior; repetir o no repetir, vecinos, la suma, y las jaladeras del grupo.</li>
+        <li><b>Cada una apuesta en cada sorteo</b> usando solo los anteriores. La que acierta más que el azar gana peso y la que acierta menos lo pierde.</li>
+        <li><b>El azar puro también compite,</b> con la mitad del peso al inicio. Si ninguna estrategia sirve, el azar termina mandando.</li>
+        <li><b>La señal de alerta es ${Mz.UMBRAL}:</b> cuántas veces multiplicaría el comité lo apostado en un juego justo. Por suerte llega a ${Mz.UMBRAL} menos de 1 vez en 20.${m ? ` Hoy va en <b>${dec2(m.capital)}</b> y su máximo fue ${dec2(m.capitalMax)}.` : ''}</li>
+        <li><b>Las 3 jugadas</b> son las de mayor probabilidad según el comité que no comparten número en la misma posición.</li>
+      </ol>
+    </div>
+    ${m ? `<div class="card">
+      <h3>${I('trophy')} Quién manda en el comité</h3>
+      <p class="sub">Peso después de ${m.sorteos.toLocaleString('es-CR')} sorteos (desde octubre de 2019). Cada estrategia empezó con ${pct(ini, 1)}.</p>
+      <table class="tabla-modelo"><thead><tr><th>Estrategia</th><th>Peso</th></tr></thead><tbody>
+        <tr><td><b>Azar puro</b></td><td><b>${pct(m.pesoAzar, 1)}</b></td></tr>
+        ${m.estrategias.map((e) => `<tr><td>${esc(e.nombre)}</td><td>${pct(e.peso, 1)}</td></tr>`).join('')}</tbody></table>
+    </div>` : ''}
+    <div class="card">
+      <h3>${I('chart')} ¿Y si lo hubiéramos usado en 2026?</h3>
+      <p class="sub">3 jugadas en cada uno de los ${MZ_PRUEBA.sorteos.toLocaleString('es-CR')} sorteos, calculadas solo con lo que se sabía antes (${MZ_PRUEBA.jugadas.toLocaleString('es-CR')} jugadas por modalidad, hasta el ${MZ_PRUEBA.hasta}).</p>
+      <table class="tabla-modelo"><thead><tr><th>Modalidad</th><th>Premios</th><th>Azar</th><th>Vuelve de ₡100</th></tr></thead><tbody>
+        ${Object.values(Mz.MODOS).map((x) => { const r = MZ_PRUEBA.modos[x.id]; return `<tr><td>${x.corto}</td><td><b>${r.premios}</b></td><td>${dec1(r.azar)}</td><td>₡${r.vuelve}</td></tr>`; }).join('')}</tbody></table>
+      <div class="veredicto ok" style="margin-top:12px">${I('check')}<p><b>Rinde igual que el azar.</b>Las diferencias son normales por suerte. En ninguna modalidad se habría recuperado lo jugado.</p></div>
+    </div>
+  </div>`;
+}
+
+const MZ_MONTOS = [100, 200, 500, 1000, 2000], MZ_CANT = [[1, '1 sorteo'], [3, '1 día'], [21, '1 semana'], [90, '1 mes']];
+function renderMzArmar() {
+  const T = state.monazos, m = Mz.MODOS[T.modo], j = T.jugada, ok = !!j && Mz.jugadaValida(T.modo, j);
+  const seg = (act, val, ops, rot) => `<div class="mz-op"><span>${rot}</span><div class="seg seg-sm" role="group" aria-label="${rot}">${ops.map(([v, t]) => `<button class="${val === v ? 'on' : ''}" aria-pressed="${val === v}" data-act="${act}" data-v="${v}">${t}</button>`).join('')}</div></div>`;
+  const pos = ['primer', 'segundo', 'tercer'];
+  const gira = T.gira ? ' gira' : ''; T.gira = false;
+  const izq = `<div class="card">
+    <h3>${I('target')} Tu jugada</h3>
+    <p class="sub">Genera números al azar y escoge una, o cámbiala con las flechas.</p>
+    <div class="mz-slots">${pos.map((p, i) => `<div class="mz-slot">
+      <button class="icon-btn" data-act="mzGira" data-i="${i}" data-d="1" aria-label="Subir el ${p} número">${I('up')}</button>
+      ${j ? ball(j[i], 'lg', `gold${gira}`, `--i:${i}`) : ballVacia('lg')}
+      <button class="icon-btn" data-act="mzGira" data-i="${i}" data-d="-1" aria-label="Bajar el ${p} número">${I('down')}</button></div>`).join('')}</div>
+    <div class="mz-tools"><button class="btn btn-primary" data-act="mzAzar">${I('refresh')} Generar al azar</button>
+      <label class="mz-escribe">O escríbela <input class="input" id="mzNum" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="000" value="${j}"></label></div>
+    ${T.lote.length ? `<p class="sub mz-lote-tit">Toca la que más te guste:</p>
+    <div class="mz-chips">${T.lote.map((n) => `<button class="mz-num${n === j ? ' on' : ''}" data-act="mzElegir" data-n="${n}" aria-pressed="${n === j}">${n}</button>`).join('')}</div>` : ''}
+    ${j && !ok ? `<div class="veredicto warn" style="margin:14px 0 0">${I('alert')}<p><b>En ${m.nombre} los 3 números deben ser distintos.</b>Cambia el repetido o elige otra modalidad.</p></div>` : ''}
+  </div>`;
+  const armado = `<h3 class="mz-paso">Elige la modalidad</h3>${renderMzModos()}`;
+  if (!ok) return `${armado}<div class="stats-grid">${izq}<div class="card"><div class="empty">${I('target')}<strong>${j ? 'Cambia tu jugada' : 'Escoge tu jugada'}</strong><p>Verás cuánto cuesta, cuánto paga y cómo le ha ido este año.</p></div></div></div>`;
+
+  const c = Mz.cuentas({ modo: T.modo, sorteos: T.cant, monto: T.monto }), n = T.sorteos.length;
+  const h = Mz.historia(j, T.sorteos), formas = [1, 3, 6][new Set(j).size - 1];
+  const fila = (t, x, azar) => `<tr><td>${t}</td><td><b>${x.veces}</b></td><td>${dec1(azar)}</td><td class="nw">${x.ultima ? L.fmtFecha(x.ultima.fecha) : '—'}</td></tr>`;
+  const parcial = { final: `Si solo aciertas el ${j.slice(1)} del final`, combo: 'Si salen en otro orden' }[T.modo];
+  return `${armado}<div class="stats-grid">${izq}
+    <div class="card">
+      <h3>${I('ticket')} Cuánto cuesta y cuánto paga</h3>
+      <p class="sub">${m.como}</p>
+      ${seg('mzMonto', T.monto, MZ_MONTOS.map((v) => [v, `₡${v.toLocaleString('es-CR')}`]), 'Apuesta')}
+      ${seg('mzCant', T.cant, MZ_CANT, 'Jugarla')}
+      <table class="tabla-modelo mz-cuentas"><tbody>
+        <tr><td>Te cuesta</td><td><b>${colones(c.gasto)}</b></td></tr>
+        <tr><td>${T.modo === 'desorden' ? 'Si salen tus 3 números' : 'Si pegas los 3 en orden'} <small class="faint">${unoEn(T.modo === 'desorden' ? c.alguna : c.exacta)}</small></td><td><b class="oro">${colones(T.monto * m.exacto)}</b></td></tr>
+        ${parcial ? `<tr><td>${parcial} <small class="faint">${unoEn(c.alguna - c.exacta)}</small></td><td><b class="oro">${colones(T.monto * m.parcial)}</b></td></tr>` : ''}
+        <tr><td>Probabilidad de ganar algo${T.cant > 1 ? ' al menos una vez' : ''}</td><td><b>${pct(c.algunPremio, 1)}</b></td></tr>
+        <tr><td>Lo que devuelve en promedio</td><td><b>${colones(Math.round(c.vuelve))}</b></td></tr></tbody></table>
+      <p class="nota">De cada ₡100 apostados vuelven en promedio ₡${dec1(c.retorno * 100).replace(',0', '')}, con cualquier número que juegues. Los premios se pueden cobrar hasta 60 días después.</p>
+      ${botonesMz([j])}
+    </div>
+    <div class="card">
+      <h3>${I('cal')} Cómo le ha ido al ${j}</h3>
+      <p class="sub">En los ${n.toLocaleString('es-CR')} sorteos desde enero de 2026.</p>
+      <table class="tabla-modelo"><thead><tr><th>Salió</th><th>Veces</th><th>Azar</th><th>Última</th></tr></thead><tbody>
+        ${fila(`<b>${j}</b> en orden`, h.orden, n / 1000)}
+        ${formas > 1 ? fila('Los mismos 3, en cualquier orden', h.desorden, (n * formas) / 1000) : ''}
+        ${fila(`Terminado en <b>${j.slice(1)}</b>`, h.finales, n / 100)}</tbody></table>
+      <p class="nota">Que haya salido mucho o poco no cambia lo que sigue: cada sorteo empieza de cero.</p>
+    </div></div>`;
+}
+
+function renderMzStats() {
+  const T = state.monazos, hoy = L.hoyISO(), desde = T.rango ? L.addDias(hoy, -(T.rango - 1)) : '0000-00-00';
+  const a = mzCache(`a|${T.rango}|${T.hora}|${hoy}`, () => Mz.analizar(T.sorteos.filter((s) => s.fecha >= desde && (!T.hora || s.hora === T.hora))));
+  const seg = (act, val, ops, rot) => `<div class="seg seg-sm" role="group" aria-label="${rot}">${ops.map(([v, t]) => `<button class="${val === v ? 'on' : ''}" data-act="${act}" data-v="${v}">${t}</button>`).join('')}</div>`;
+  const tools = `<div class="reg-tools"><p class="muted">${T.rango ? `Últimos ${T.rango} días` : 'Desde enero de 2026'} · ${a.n.toLocaleString('es-CR')} sorteos</p>
+    <div class="lotto-segs">${seg('mzHora', T.hora, [['', 'Todos'], ...Mz.MZ.HORAS.map((h) => [h, L.fmtHora(h)])], 'Horario')}
+    ${seg('mzRango', T.rango, [[30, '30 días'], [90, '90 días'], [0, 'Todo']], 'Periodo')}</div></div>`;
+  if (!a.n) return tools + `<div class="empty">${I('chart')}<strong>Sin sorteos en este periodo</strong></div>`;
+  const top = [...a.finales].sort((x, y) => y.veces - x.veces || x.atraso - y.atraso), frios = [...a.finales].sort((x, y) => y.atraso - x.atraso);
+  const maxF = Math.max(1, top[0].veces), maxP = Math.max(1, ...a.pos.flat().map((x) => x.veces));
+  const rep = (a.tipos.trio + a.tipos.pareja) / a.n;
+  const chi = (obs, esp) => obs.reduce((s, o, i) => s + (o - esp[i]) ** 2 / esp[i], 0);
+  const tipos = [a.tipos.distintos, a.tipos.pareja, a.tipos.trio], eTipos = [a.esperadosTipos.distintos, a.esperadosTipos.pareja, a.esperadosTipos.trio];
+  // Con menos de 5 esperados por casilla la prueba chi-cuadrado no sirve
+  const pruebas = [['Primer número', a.chi[0], 9, a.n / 10], ['Segundo número', a.chi[1], 9, a.n / 10], ['Tercer número', a.chi[2], 9, a.n / 10],
+    ['Los 2 últimos', chi(a.finales.map((x) => x.veces), Array(100).fill(a.n / 100)), 99, a.n / 100], ['Distintos, pareja o triple', chi(tipos, eTipos), 2, eTipos[2]]]
+    .filter(([, , , e]) => e >= 5).map(([t, x, gl]) => ({ t, x, gl, p: Lt.pChi2(x, gl) }));
+  const umbral = 0.05 / Math.max(1, pruebas.length), raras = pruebas.filter((x) => x.p < umbral);
+  const fmtP = (x) => (x < 0.001 ? '< 0,001' : x.toFixed(3).replace('.', ','));
+  const atraso = (x) => (x.atraso >= a.n ? 'no ha salido' : x.atraso === 0 ? 'salió en el último' : `hace ${x.atraso} sorteo${x.atraso === 1 ? '' : 's'}`);
+  return `${tools}
+  <div class="kpis">
+    <div class="kpi"><span>Sorteos analizados</span><strong>${a.n.toLocaleString('es-CR')}</strong><small>cada pareja final saldría ${dec1(a.n / 100)} veces por azar</small></div>
+    <div class="kpi accent"><span>2 últimos que más salen</span><strong class="kpi-ball">${ball(top[0].n, 'sm', 'gold')} ${veces(top[0].veces)}</strong><small>le sigue el ${top[1].n} (${veces(top[1].veces)})</small></div>
+    <div class="kpi"><span>2 últimos más atrasados</span><strong class="kpi-ball">${ball(frios[0].n, 'sm', '', '--c:#38bdf8')} ${frios[0].atraso >= a.n ? '—' : frios[0].atraso}</strong><small>${frios[0].atraso >= a.n ? 'no ha salido en el periodo' : 'sorteos sin salir · lo normal es cada 100'}</small></div>
+    <div class="kpi"><span>Con números repetidos</span><strong>${pct(rep, 0)}</strong><small>parejas y triples · el azar da 28%</small></div>
+  </div>
+  <div class="stats-grid mz-dos">
+    <div class="card mz-ancha">
+      <h3>Cada número según su posición</h3>
+      <p class="sub">Veces que salió cada número de primero, segundo y tercero. El azar daría ${dec1(a.n / 10)} en cada casilla.</p>
+      <div class="mz-mapa"><span></span>${Array.from({ length: 10 }, (_, d) => `<b>${d}</b>`).join('')}
+        ${a.pos.map((f, i) => `<span class="mz-pos">${['1.º', '2.º', '3.º'][i]}</span>${f.map((x) => { const pz = Math.round(18 + (x.veces / maxP) * 82); return `<span class="heat-cell ${pz > 55 ? 'dark' : ''}" style="--p:${x.veces ? pz : 0}%" data-tip="<b>${x.d}</b> de ${['primero', 'segundo', 'tercero'][i]}<br>${veces(x.veces)} · ${atraso(x)}">${x.veces}</span>`; }).join('')}`).join('')}</div>
+    </div>
+    <div class="card">
+      <h3>${I('flame')} Los 2 últimos que más salen</h3>
+      <p class="sub">Con estos se gana en "Orden + 2 últimos". La línea marca el azar (${dec1(a.n / 100)}).</p>
+      <div class="bars top-bars" style="--ref:${(a.n / 100 / maxF) * 100}%">${top.slice(0, 10).map((x, i) => `
+        <div class="bar-row" style="--c:${MZ_COL}" data-tip="<b>${x.n}</b> · ${veces(x.veces)}<br>${atraso(x)}">
+          <span class="lbl"><span class="pos">${i + 1}</span>${ball(x.n, 'xs', 'gold')}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${((x.veces / maxF) * 100).toFixed(1)}%"></div><i class="bar-ref"></i></div>
+          <span class="val"><b>${x.veces}</b></span></div>`).join('')}</div>
+    </div>
+    <div class="card">
+      <h3>${I('snow')} Atrasados y repetidos</h3>
+      <p class="sub">Los 2 últimos con más sorteos sin salir, y los números de 3 que ya se repitieron.</p>
+      <div class="two-col">
+        <div><span class="eyebrow mz-eye" style="color:#7dd3fc">${I('snow')} Atrasados</span>
+          <div class="rank-list">${frios.slice(0, 8).map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span>${ball(x.n, 'sm', '', '--c:#38bdf8')}<span class="info">${x.atraso >= a.n ? '<b>Sin salir</b>' : `<b>${x.atraso}</b> sorteos`}</span></div>`).join('')}</div></div>
+        <div><span class="eyebrow mz-eye" style="color:var(--gold-2)">${I('refresh')} Repetidos</span>
+          <div class="rank-list">${a.repetidos.length ? a.repetidos.slice(0, 8).map((x, i) => `<div class="rank-item"><span class="pos">${i + 1}</span><span class="mz-num">${x.n}</span><span class="info"><b>${veces(x.veces)}</b></span></div>`).join('') : '<p class="muted">Ninguno todavía.</p>'}</div></div>
+      </div>
+    </div>
+    <div class="card"><h3>Distintos, parejas y triples</h3><p class="sub">Si te gusta jugar repetidos: solo se puede en Orden y en Orden + 2 últimos.</p>
+      ${columnasEsp(tipos, eTipos, ['3 distintos', 'Una pareja', 'Triple'], 'sorteos', 'Tipo de número', MZ_COL)}</div>
+    <div class="card">
+      <h3>¿Hay algún patrón?</h3>
+      <p class="sub">Pruebas chi-cuadrado contra el azar puro${pruebas.length > 1 ? `, con el umbral corregido por hacer ${pruebas.length} a la vez (p &lt; ${dec2(umbral)})` : ''}.</p>
+      ${pruebas.length ? `<div class="veredicto ${raras.length ? 'warn' : 'ok'}">${I(raras.length ? 'alert' : 'check')}<p><b>${raras.length ? `Desviación en: ${raras.map((x) => x.t.toLowerCase()).join(', ')}.` : 'Se comporta como azar puro.'}</b>
+        ${raras.length ? 'Vale la pena vigilarla, pero una sola prueba no demuestra un truco.' : 'Ninguna prueba encuentra algo que el azar no explique.'}</p></div>
+      <table class="tabla-modelo"><thead><tr><th>Prueba</th><th>χ²</th><th>p</th></tr></thead>
+        <tbody>${pruebas.map((x) => `<tr><td>${x.t}</td><td>${dec1(x.x)} <small class="faint">(${x.gl} gl)</small></td><td><b>${fmtP(x.p)}</b></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Hacen falta más sorteos para probarlo.</p>'}
+    </div>
+  </div>
+  <div class="card metodo">
+    <h3>${I('info')} De dónde salen los datos</h3>
+    <ul>
+      <li><b>Resultados:</b> API oficial de la JPS. Se buscan cada 5 minutos; si la JPS no responde se usa LotteryFool, después de 20 minutos.</li>
+      <li><b>Historial:</b> aquí se muestra desde enero de 2026. El algoritmo usa todos los sorteos desde el primero, el 2 de octubre de 2019.</li>
+      <li><b>Premios:</b> reglamento oficial de 3 Monazos. No hay sorteo el 1 de enero, de Jueves a Domingo Santo ni el 25 de diciembre, y el 24 y el 31 no hay el de la noche.</li>
+    </ul>
+  </div>`;
+}
+
+function renderMzResultados() {
+  const T = state.monazos, idx = new Map(T.sorteos.map((s) => [claveMz(s), s])), ahora = Date.now();
+  const dias = [...new Set(T.sorteos.map((s) => s.fecha))].reverse(), j = T.jugada && Mz.jugadaValida(T.modo, T.jugada) ? T.jugada : '';
+  const celda = (fecha, hora) => {
+    const s = idx.get(`${fecha}|${hora}`);
+    if (!s) return `<td><span class="faint" ${juegaJPS(fecha, hora) ? '' : 'data-tip="Ese día no hubo sorteo"'}>${juegaJPS(fecha, hora) && Date.parse(`${fecha}T${hora}:00-06:00`) > ahora ? 'por jugar' : '—'}</span></td>`;
+    const p = j ? Mz.premio(T.modo, j, s.numero) : 0;
+    return `<td><span class="mz-num${p ? ' ok' : ''}" data-tip="${s.sorteo ? `Sorteo #${s.sorteo}` : 'Registrado a mano'}${p ? `<br>El ${j} habría ganado ${p}×` : ''}">${s.numero}</span></td>`;
+  };
+  return `<div class="reg-tools"><p class="muted">${T.sorteos.length.toLocaleString('es-CR')} sorteos desde enero de 2026${j ? ` · resaltando dónde habría ganado tu jugada <b>${j}</b> (${Mz.MODOS[T.modo].corto})` : ''}</p>
+    <button class="btn btn-sm btn-ghost" data-act="mzManual">${I('edit')} Registrar a mano</button></div>
+  <div class="table-wrap"><table class="hist mz-tabla">
+    <thead><tr style="--c:${MZ_COL}"><th>Fecha</th>${Mz.MZ.HORAS.map((h) => `<th>${L.fmtHora(h)}</th>`).join('')}</tr></thead>
+    <tbody>${dias.slice(0, T.ver).map((f) => `<tr class="${f === L.hoyISO() ? 'today' : ''}"><th scope="row">${L.fmtFecha(f)}</th>${Mz.MZ.HORAS.map((h) => celda(f, h)).join('')}</tr>`).join('')}</tbody>
+  </table></div>
+  ${dias.length > T.ver ? '<button class="btn btn-ghost btn-block" data-act="mzMas">Ver más días</button>' : ''}`;
+}
+
+async function sincronizarMonazos({ silencioso = false } = {}) {
+  const T = state.monazos;
+  if (T.sincronizando || store?.modo !== 'supabase') return;
+  T.sincronizando = true;
+  if (state.view === 'monazos') render();
+  try {
+    const r = await store.sincronizarMonazos();
+    if (!silencioso) {
+      if (r.reciente) toast('Se acaba de revisar; intenta de nuevo en un minuto', 'info');
+      else if (r.pendientes === 0) toast('Todo al día: no falta ningún sorteo', 'ok');
+      else if (r.insertados) toast(`Se cargaron ${r.insertados} resultado${r.insertados > 1 ? 's' : ''}`, 'ok');
+      else toast(r.detalle?.esperando?.length ? 'La JPS todavía no publica el resultado' : 'Todo al día', 'info');
+    }
+    await recargar();
+  } catch (e) { if (!silencioso) toast(e.message, 'error'); }
+  T.sincronizando = false;
+  if (state.view === 'monazos') render();
+}
+// Respaldo del cron: si el último sorteo debió salir hace 15+ min y no está, pedir revisión (máx. cada 5 min)
+let ultimoAutoMz = 0;
+function autoSincronizarMonazos() {
+  const T = state.monazos;
+  if (store?.modo !== 'supabase' || !T.sorteos?.length || Date.now() - ultimoAutoMz < 5 * 60000) return;
+  const ant = Mz.sorteoAnterior(mzProx(), juegaJPS), ms = Date.now() - Date.parse(`${ant.fecha}T${ant.hora}:00-06:00`);
+  if (claveMz(T.sorteos.at(-1)) >= claveMz(ant) || ms < 15 * 60000 || ms > 6 * 3600000) return;
+  ultimoAutoMz = Date.now();
+  sincronizarMonazos({ silencioso: true });
+}
+
+function modalMonazos() {
+  const ant = Mz.sorteoAnterior(mzProx(), juegaJPS);
+  const m = modal(`<form class="modal-form">
+    <h3>Registrar resultado de 3 Monazos</h3>
+    <p class="muted" style="font-size:13px">Solo si la carga automática falla. Cuando la JPS lo publique, el dato oficial lo corrige si hace falta.</p>
+    <div class="grid2">
+      <label class="field">Fecha<input class="input" id="mFecha" type="date" required value="${ant.fecha}" min="2026-01-01" max="${L.hoyISO()}"></label>
+      <label class="field">Horario<select class="input" id="mHora">${Mz.MZ.HORAS.map((h) => `<option value="${h}"${h === ant.hora ? ' selected' : ''}>${L.fmtHora(h)}</option>`).join('')}</select></label>
+    </div>
+    <label class="field">Los 3 números, en orden<input class="input" id="mNum" inputmode="numeric" maxlength="3" required placeholder="682" autocomplete="off"></label>
+    <p class="form-error" id="mErr"></p>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary">Guardar</button></div>
+  </form>`);
+  $('form', m.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('#mErr', m.el), numero = $('#mNum', m.el).value.trim(), fecha = $('#mFecha', m.el).value, hora = $('#mHora', m.el).value;
+    if (!/^\d{3}$/.test(numero)) { err.textContent = 'Escribe los 3 números juntos, por ejemplo 682.'; return; }
+    if (!juegaJPS(fecha, hora)) { err.textContent = 'Ese día no hubo sorteo a esa hora.'; return; }
+    if (Date.parse(`${fecha}T${hora}:00-06:00`) > Date.now()) { err.textContent = 'Ese sorteo todavía no se ha jugado.'; return; }
+    try {
+      const r = await conPin((pin) => store.guardarResultadoMonazos(pin, { fecha, hora, numero }));
+      if (r === CANCEL) return;
+      m.cerrar(); toast('Resultado guardado', 'ok'); await recargar();
+    } catch (x) { err.textContent = x.message; }
+  });
+}
+
 // ================================================================ Vista: GORDO NAVIDEÑO
 const GORDO_MS = Date.parse(`${GORDO_2026.fecha}T${GORDO_2026.hora}:00-06:00`);
 const pct = (x, d = 2) => `${(x * 100).toFixed(d).replace('.', ',')}%`;
@@ -2021,7 +2397,7 @@ function renderCardSync() {
       <h3><span class="pulse-dot"></span>Carga automática</h3>
       <button class="btn btn-sm" data-act="sincronizar" ${state.sincronizando ? 'disabled' : ''}>${I('refresh', state.sincronizando ? 'spin' : '')} ${state.sincronizando ? 'Buscando…' : 'Buscar ahora'}</button>
     </div>
-    <p class="sub">Cada 10 minutos (de 11 AM a 11 PM) se buscan los resultados de Nicaragua y Costa Rica y se guardan solos. Nunca reemplaza lo que alguien registró a mano.</p>
+    <p class="sub">Cada 5 minutos (de 11 AM a 11 PM) se buscan los resultados de Nicaragua y Costa Rica y se guardan solos. Nunca reemplaza lo que alguien registró a mano.</p>
     <div class="info-list">
       ${u ? `<span>Última revisión: <b>${haceCuanto(u.created_at)}</b></span>
         ${d.insertados?.length ? `<span>Encontró: <b>${d.insertados.map((x) => `${esc(x.pais)} ${L.fmtHora(x.hora)} → ${esc(x.numero)}`).join(' · ')}</b></span>` : ''}
@@ -2523,6 +2899,30 @@ const ACCIONES = {
   lottoMasReg: () => { state.lotto.verReg += 5; render(); },
   lottoSync: () => sincronizarLotto(),
   lottoManual: () => modalLotto(),
+  mzSub: (b) => { state.monazos.sub = b.dataset.v; render(); },
+  mzModo: (b) => { state.monazos.modo = b.dataset.v; state.monazos.lote = []; pref.set('mzModo', b.dataset.v); render(); },
+  mzAzar: () => {
+    const T = state.monazos, lote = new Set();
+    while (lote.size < 6) lote.add(Mz.alAzar(T.modo));
+    T.lote = [...lote]; T.gira = true; guardarJugadaMz(T.lote[0]); render();
+  },
+  mzElegir: (b) => { guardarJugadaMz(b.dataset.n); render(); },
+  mzUsar: (b) => { guardarJugadaMz(b.dataset.n); state.monazos.sub = 'armar'; state.monazos.lote = []; render(); },
+  mzGira: (b) => {
+    const d = [...(state.monazos.jugada || '000')], i = +b.dataset.i;
+    if (state.monazos.jugada) d[i] = (+d[i] + +b.dataset.d + 10) % 10;
+    guardarJugadaMz(d.join('')); render();
+    $(`[data-act="mzGira"][data-i="${i}"][data-d="${b.dataset.d}"]`)?.focus();
+  },
+  mzMonto: (b) => { state.monazos.monto = +b.dataset.v; render(); },
+  mzCant: (b) => { state.monazos.cant = +b.dataset.v; render(); },
+  mzRango: (b) => { state.monazos.rango = +b.dataset.v; render(); },
+  mzHora: (b) => { state.monazos.hora = b.dataset.v; render(); },
+  mzMas: () => { state.monazos.ver += 30; render(); },
+  mzMasReg: () => { state.monazos.verReg += 9; render(); },
+  mzDetalle: () => { state.monazos.detalle = !state.monazos.detalle; render(); },
+  mzSync: () => sincronizarMonazos(),
+  mzManual: () => modalMonazos(),
   lottoUsar: (b) => {
     const q = lottoSugerencias().secuencias[+b.dataset.i];
     if (!q) return;
@@ -2583,6 +2983,10 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'numInput') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 2);
+  if (e.target.id === 'mzNum') {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3);
+    if (e.target.value.length === 3) { guardarJugadaMz(e.target.value); render(); }
+  }
   if (e.target.id === 'jalBuscar') { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 2); state.jalBuscar = e.target.value; render(); }
 });
 // Resaltado al pasar el mouse por los números
@@ -2619,9 +3023,12 @@ setInterval(() => {
   if (['hoy', 'ajustes', 'region'].includes(state.view) && !modalAbierto() && !escribiendo) render();
   const cd = $('#gordoCuenta'); if (cd) cd.innerHTML = htmlCuenta();
   const cl = $('#lottoCuenta'); if (cl && state.lotto.sorteos?.length) cl.innerHTML = htmlCuentaLotto();
+  const cm = $('#mzCuenta');
+  if (cm && cm.dataset.k !== claveMz(mzProx())) { if (!modalAbierto() && !escribiendo) render(); } else if (cm) cm.innerHTML = htmlCuentaMz();
   autoSincronizar();
   autoSincronizarRegion();
   autoSincronizarLotto();
+  autoSincronizarMonazos();
 }, 30000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && store) recargar(); });
 
@@ -2646,4 +3053,5 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   autoSincronizar();
   autoSincronizarRegion();
   autoSincronizarLotto();
+  autoSincronizarMonazos();
 })();

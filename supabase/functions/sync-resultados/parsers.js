@@ -14,11 +14,56 @@ function hora24(h, m, ap) {
 }
 const unicos = (arr) => [...new Map(arr.map((x) => [`${x.fecha}|${x.hora}`, x])).values()];
 
-/** JPS Costa Rica · Nuevos Tiempos: datos JSON incrustados en la página (Next.js). */
-export function parseJPS(html) {
-  const txt = html.replace(/\\"/g, '"');
-  const re = /\{"hora":\d+,"numero":(\d{1,2}),[^{}]*?"fecha":"(\d{4}-\d\d-\d\d)T(\d\d:\d\d):\d\d"[^{}]*?"tipoSorteoCode":"nuevostiempos"[^{}]*\}/g;
-  return unicos([...txt.matchAll(re)].map((m) => ({ fecha: m[2], hora: m[3], numero: p2(m[1]) })));
+/**
+ * API oficial de la JPS (/api/App/nuevostiempos/page): lista de días con mañana, media tarde y tarde.
+ * Solo valen los sorteos terminados (estado 3).
+ */
+export function parseApiJPS(texto) {
+  const out = [];
+  for (const dia of JSON.parse(texto)) {
+    for (const [campo, hora] of [['manana', '12:55'], ['mediaTarde', '16:30'], ['tarde', '19:30']]) {
+      const x = dia?.[campo];
+      if (x && x.estado === 3 && Number.isInteger(x.numero) && x.numero >= 0 && x.numero <= 99) out.push({ fecha: String(x.fecha).slice(0, 10), hora, numero: p2(x.numero) });
+    }
+  }
+  return unicos(out);
+}
+
+/** tiemposhoy.com: tarjetas del día con la hora y el número de Nicaragua y de Costa Rica (el sorteo de 12:55 sale como 1:00 PM). */
+export function parseTiemposHoy(html, pais) {
+  const f = html.match(/(?:lunes|martes|mi[^\s,]{1,8}rcoles|jueves|viernes|s[^\s,]{1,8}bado|domingo), (\d{1,2}) de ([a-z]+) de (\d{4})/i);
+  const mes = f && MESES[f[2].toLowerCase()];
+  if (!mes) return [];
+  const fecha = `${f[3]}-${p2(mes)}-${p2(f[1])}`;
+  const nombre = pais === 'cr' ? 'Nuevos Tiempos Costa Rica' : 'Loto Diaria Nicaragua';
+  const out = [];
+  for (const m of html.matchAll(/(\d{1,2}):(\d{2}) (AM|PM)<\/p><p[^>]*>([^<]*)<\/p><\/div>[\s\S]{0,120}?<p class="result-number[^"]*">\s*(\d{1,2})\s*<\/p>/g)) {
+    if (m[4].trim() !== nombre) continue;
+    const hora = hora24(m[1], m[2], m[3]);
+    out.push({ fecha, hora: hora === '13:00' ? '12:55' : hora, numero: p2(m[5]) });
+  }
+  return unicos(out);
+}
+
+/** lotteryfool.com: tabla "Past Results" con una fila por día y una columna por horario. */
+export function parseLotteryFool(html) {
+  const ini = html.indexOf('id="pastresWrapper"'), fin = html.indexOf('</table>', ini);
+  if (ini < 0 || fin < 0) return [];
+  const filas = html.slice(ini, fin).split(/<tr[^>]*>/).slice(1);
+  const horas = [...(filas.shift() || '').matchAll(/<th>([^<]*)<\/th>/g)].slice(1).map((m) => {
+    const h = m[1].match(/^(\d{1,2})(?::(\d{2}))?(AM|PM)$/);
+    return h && hora24(h[1], h[2] || 0, h[3]);
+  });
+  const out = [];
+  for (const fila of filas) {
+    const f = fila.match(/<b>(\d{2})\/(\d{2})\/(\d{4})<\/b>/);
+    if (!f) continue;
+    fila.split(/<td[^>]*title="Winning numbers"[^>]*>/).slice(1).forEach((celda, i) => {
+      const numero = [...celda.matchAll(/<div class="lotto_no">(\d{1,2})</g)].map((m) => m[1]).join('');
+      if (horas[i] && numero) out.push({ fecha: `${f[3]}-${f[2]}-${f[1]}`, hora: horas[i], numero: p2(numero) });
+    });
+  }
+  return unicos(out);
 }
 
 /** loteriaypiramides.com · Loto Diaria Nicaragua: tabla HTML. */
@@ -61,18 +106,6 @@ export function parseLyPCR(html) {
         out.push({ fecha, hora: TURNOS_CR[turno], numero: p2(m[2]) });
       }
     }
-  }
-  return unicos(out);
-}
-
-/** yelu.com.ni · Loto Diaria Nicaragua: tabla de últimos sorteos. */
-export function parseYelu(html) {
-  const re = /<td title="Fecha del Sorteo">\s*(\d{1,2}) de ([A-Za-z]+) (\d{4})[^<]*<\/td>\s*<td[^>]*>\s*<a[^>]*>Loto Diaria<\/a>\s*<sup>\s*(\d{1,2})\s*(AM|PM)\s*<\/sup>\s*<\/td>\s*<td[^>]*>\s*<div class="t_line\d+">\s*<div class="lotto_no_r bbb1">(\d)<\/div>\s*<div class="lotto_no_r bbb2">(\d)<\/div>/g;
-  const out = [];
-  for (const m of html.matchAll(re)) {
-    const mes = MESES[m[2].toLowerCase()];
-    if (!mes) continue;
-    out.push({ fecha: `${m[3]}-${p2(mes)}-${p2(m[1])}`, hora: hora24(m[4], 0, m[5]), numero: m[6] + m[7] });
   }
   return unicos(out);
 }
